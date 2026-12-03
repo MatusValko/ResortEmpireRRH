@@ -12,6 +12,10 @@ namespace ResortEmpire.Waves
 
         double ElapsedSeconds { get; }
 
+        float SimulationDeltaSeconds { get; }
+
+        float SimulationSpeed { get; }
+
         bool IsSequenceComplete { get; }
 
         event Action WaveChanged;

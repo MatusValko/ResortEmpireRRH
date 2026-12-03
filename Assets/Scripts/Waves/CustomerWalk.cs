@@ -127,7 +127,7 @@ namespace ResortEmpire.Waves
             SetWalking(false);
             while (_wave.State == WaveState.WavePaused || !_queue.CanEnterLane(this))
             {
-                Animator.speed = _wave.State == WaveState.WavePaused ? 0f : 1f;
+                Animator.speed = _wave.SimulationSpeed;
                 yield return null;
             }
 
@@ -159,7 +159,7 @@ namespace ResortEmpire.Waves
                 double nextWalk = _wave.ElapsedSeconds + UnityEngine.Random.Range(1.5f, 4f);
                 while (_queueSlot == null && _wave.ElapsedSeconds < nextWalk)
                 {
-                    Animator.speed = _wave.State == WaveState.WavePaused ? 0f : 1f;
+                    Animator.speed = _wave.SimulationSpeed;
                     yield return null;
                 }
 
@@ -182,7 +182,7 @@ namespace ResortEmpire.Waves
             while (_servicePoint == null)
             {
                 bool paused = _wave.State == WaveState.WavePaused;
-                Animator.speed = paused ? 0f : 1f;
+                Animator.speed = _wave.SimulationSpeed;
                 if (!paused)
                 {
                     bool moving = !IsAtQueueSlot;
@@ -198,7 +198,8 @@ namespace ResortEmpire.Waves
                     }
                     else
                     {
-                        transform.rotation = Quaternion.RotateTowards(transform.rotation, _queueSlot.rotation, RotationSpeed * Time.deltaTime);
+                        transform.rotation = Quaternion.RotateTowards(transform.rotation, _queueSlot.rotation,
+                            RotationSpeed * _wave.SimulationDeltaSeconds);
                         WaitingSinceSeconds ??= _wave.ElapsedSeconds;
                     }
                 }
@@ -213,7 +214,7 @@ namespace ResortEmpire.Waves
             while ((destination - transform.position).sqrMagnitude > 0.0001f)
             {
                 bool paused = _wave.State == WaveState.WavePaused;
-                Animator.speed = paused ? 0f : 1f;
+                Animator.speed = _wave.SimulationSpeed;
                 if (!paused)
                     StepTowards(destination, speedMultiplier);
 
@@ -226,15 +227,16 @@ namespace ResortEmpire.Waves
 
         private void StepTowards(Vector3 destination, float speedMultiplier = 1f)
         {
+            float deltaSeconds = _wave.SimulationDeltaSeconds;
             Vector3 direction = destination - transform.position;
             direction.y = 0f;
             if (direction.sqrMagnitude > 0.0001f)
             {
                 Quaternion target = Quaternion.LookRotation(direction);
-                transform.rotation = Quaternion.RotateTowards(transform.rotation, target, RotationSpeed * Time.deltaTime);
+                transform.rotation = Quaternion.RotateTowards(transform.rotation, target, RotationSpeed * deltaSeconds);
             }
 
-            transform.position = Vector3.MoveTowards(transform.position, destination, MoveSpeed * speedMultiplier * Time.deltaTime);
+            transform.position = Vector3.MoveTowards(transform.position, destination, MoveSpeed * speedMultiplier * deltaSeconds);
         }
 
 

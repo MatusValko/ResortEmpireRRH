@@ -4,6 +4,7 @@ using System.Reflection;
 
 using NUnit.Framework;
 using ResortEmpire.Buildings;
+using ResortEmpire.Economy;
 using ResortEmpire.Requests;
 using ResortEmpire.Services;
 using ResortEmpire.Waves;
@@ -17,6 +18,7 @@ namespace ResortEmpire.Tests
     {
         private const string WaveCatalogPath = "Assets/Data/Waves/PrototypeWaves.asset";
         private const string BuildingCatalogPath = "Assets/Data/Buildings/BuildingCatalog.asset";
+        private const float FrameSeconds = 1f / 32f;
 
         private WaveCatalog _waveCatalog;
         private BuildingCatalog _buildingCatalog;
@@ -56,6 +58,81 @@ namespace ResortEmpire.Tests
             Assert.That(sim.Arrivals.TotalGenerated, Is.EqualTo(expectedRequests));
             Assert.That(sim.Queues.TotalCompleted, Is.EqualTo(expectedRequests));
             Assert.That(sim.Queues.TotalUnfinished, Is.EqualTo(0));
+        }
+
+
+        [Test]
+        public void SameWaveAtNormalAndFastSpeedProducesComparableResultsAndTheSameRewards()
+        {
+            WaveRatingCatalog ratings = AssetDatabase.LoadAssetAtPath<WaveRatingCatalog>("Assets/Data/Waves/WaveRatingCatalog.asset");
+            EconomyCatalog economy = AssetDatabase.LoadAssetAtPath<EconomyCatalog>("Assets/Data/Economy/EconomyCatalog.asset");
+            Assert.That(ratings, Is.Not.Null);
+            Assert.That(economy, Is.Not.Null);
+
+            var normal = RunFirstWave(1, ratings, economy);
+            var fast = RunFirstWave(5, ratings, economy);
+
+            Assert.That(normal.Completed, Is.EqualTo(normal.Planned).And.GreaterThan(0));
+            Assert.That(normal.Rewards.Coins, Is.GreaterThan(0));
+            Assert.That(fast.Planned, Is.EqualTo(normal.Planned));
+            Assert.That(fast.Completed, Is.EqualTo(normal.Completed));
+            Assert.That(fast.Satisfaction, Is.EqualTo(normal.Satisfaction).Within(0.5d));
+            Assert.That(fast.Rating, Is.EqualTo(normal.Rating));
+            Assert.That(fast.Rewards, Is.EqualTo(normal.Rewards), "Coins, Energy and Resort Value");
+        }
+
+
+        [TestCase(1, 90f)]
+        [TestCase(2, 45f)]
+        [TestCase(5, 18f)]
+        public void NinetySecondArrivalPeriodCompletesAtTheExpectedRealTime(int speed, float expectedRealSeconds)
+        {
+            SimulationHarness sim = new(_waveCatalog, _buildingCatalog);
+            Assert.That(sim.StartWave(), Is.True);
+            Assert.That(sim.WaveController.CurrentWave.ArrivalDurationSeconds, Is.EqualTo(90f));
+            Assert.That(sim.WaveController.TrySetSpeed(speed), Is.True);
+
+            sim.RunForSeconds(expectedRealSeconds - FrameSeconds, FrameSeconds);
+            Assert.That(sim.Arrivals.ArrivalsComplete, Is.False);
+            Assert.That(sim.Arrivals.TotalGenerated, Is.LessThan(sim.Arrivals.TotalPlanned));
+
+            sim.Step(FrameSeconds);
+            Assert.That(sim.WaveController.ElapsedSeconds, Is.EqualTo(90d));
+            Assert.That(sim.Arrivals.ArrivalsComplete, Is.True);
+            Assert.That(sim.Arrivals.TotalGenerated, Is.EqualTo(sim.Arrivals.TotalPlanned));
+        }
+
+
+        [Test]
+        public void SwitchingToFiveTimesSpeedKeepsProgressOnTheSameRequest()
+        {
+            WaveCatalog singleWaveCatalog = CreateSingleWaveCatalog(arrivalDuration: 1f, rooms: 1);
+            try
+            {
+                SimulationHarness sim = new(singleWaveCatalog, _buildingCatalog);
+                sim.SetAllUnlockedWorkers(true);
+                Assert.That(sim.StartWave(), Is.True);
+                sim.Step(1f);
+
+                long requestId = sim.GeneratedArrivals[0].Id;
+                float serviceTime = _buildingCatalog.GetBuilding(ServiceType.Rooms).ServiceTimeSeconds;
+                sim.Step(serviceTime * 0.5f);
+                Assert.That(sim.WaveController.TrySetSpeed(5), Is.True);
+
+                sim.Step(serviceTime * 0.09f);
+                Assert.That(sim.Queues.TotalInService, Is.EqualTo(1));
+                Assert.That(sim.Queues.TotalCompleted, Is.Zero);
+
+                sim.Step(serviceTime * 0.02f);
+                Assert.That(sim.Queues.TryGetServiceRecord(requestId, out RequestServiceRecord record), Is.True);
+                Assert.That(record.IsCompleted, Is.True);
+                Assert.That(sim.ServiceStartedIds, Is.EqualTo(new[] { requestId }));
+                Assert.That(sim.WaveController.State, Is.EqualTo(WaveState.WaveComplete));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(singleWaveCatalog);
+            }
         }
 
 
@@ -195,6 +272,29 @@ namespace ResortEmpire.Tests
         }
 
 
+        private (long Planned, int Completed, double Satisfaction, WaveRating Rating, (long Coins, int Energy, long ResortValue) Rewards)
+            RunFirstWave(int speed, WaveRatingCatalog ratings, EconomyCatalog economy)
+        {
+            SimulationHarness sim = new(_waveCatalog, _buildingCatalog);
+            Assert.That(sim.StartWave(), Is.True);
+            Assert.That(sim.WaveController.TrySetSpeed(speed), Is.True);
+            sim.RunUntilWaveComplete(stepSeconds: FrameSeconds, maxSeconds: 300f);
+            Assert.That(sim.WaveController.State, Is.EqualTo(WaveState.WaveComplete), $"Wave did not finish at {speed}x.");
+
+            WaveSatisfaction satisfaction = new(ratings);
+            WaveEarnings earnings = new(economy);
+            foreach (RequestServiceRecord record in sim.Queues.GetCompletedRecords())
+            {
+                satisfaction.AddCompletedRequest(record);
+                earnings.AddCompletedRequest(record.Queued.Request.Service);
+            }
+
+            WaveRating rating = satisfaction.Rating;
+            return (sim.Arrivals.TotalPlanned, satisfaction.CompletedRequests, satisfaction.Satisfaction, rating,
+                (earnings.GetReward(rating), economy.GetEnergyReward(rating), economy.GetResortValueReward(rating)));
+        }
+
+
         private float MeasureSingleRequestDuration(BuildingDefinition definition, bool hasWorker)
         {
             WaveCatalog singleWaveCatalog = CreateSingleWaveCatalog(arrivalDuration: 1f, rooms: 1);
@@ -273,7 +373,7 @@ namespace ResortEmpire.Tests
             public SimulationHarness(WaveCatalog waveCatalog, BuildingCatalog buildingCatalog)
             {
                 WaveController = new WaveController(waveCatalog);
-                Arrivals = new RequestArrivals(WaveController, IsServiceAvailable);
+                Arrivals = new RequestArrivals(WaveController, IsServiceAvailable, new System.Random(42).Next);
                 Queues = new RequestQueues(WaveController, TryDeliverToBuilding);
 
                 Arrivals.RequestCreated += request =>
@@ -317,7 +417,7 @@ namespace ResortEmpire.Tests
                 WaveController.AdvanceTime(deltaTime);
 
                 foreach (ServiceBuilding building in _buildings.Values)
-                    building.AdvanceTime(deltaTime);
+                    building.AdvanceTime(WaveController.SimulationDeltaSeconds);
 
                 Arrivals.Tick();
 

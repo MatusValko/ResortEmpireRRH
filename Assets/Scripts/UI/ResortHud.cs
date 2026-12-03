@@ -22,6 +22,8 @@ namespace ResortEmpire.UI
         private static readonly Color Green = new Color32(20, 119, 87, 255);
         private static readonly Color Amber = new Color32(255, 216, 130, 255);
         private static readonly Color Track = new Color32(217, 225, 217, 255);
+        private static readonly Color PressedSpeed = new Color32(220, 220, 215, 255);
+        private static readonly int[] WaveSpeeds = { 1, 2, 5 };
 
         private sealed class Row
         {
@@ -51,9 +53,11 @@ namespace ResortEmpire.UI
         private readonly List<ServiceStatusView> _mapViews = new();
         private readonly List<(CanvasGroup Group, float Alpha, bool BlocksRaycasts)> _legacy = new();
         private readonly RectTransform _wavePanel;
+        private readonly RectTransform _speedControls;
         private readonly RectTransform _sheet;
         private readonly TMP_Text _waveTitle;
         private readonly TMP_Text _waveTimer;
+        private readonly UnityEngine.UI.Button[] _speedButtons = new UnityEngine.UI.Button[WaveSpeeds.Length];
         private readonly TMP_Text _pauseText;
         private readonly TMP_Text _sheetTitle;
         private readonly TMP_Text _workerStatus;
@@ -101,8 +105,11 @@ namespace ResortEmpire.UI
             _waveTitle = Text(_wavePanel, "Wave", string.Empty, 30, 20, TextAlignmentOptions.MidlineLeft);
             Top(_waveTitle.rectTransform, 14f * scale, 0.58f, 0f, 8f * scale, 46f * scale);
             Button pause = Action(_wavePanel, "Pause", "Pauza", Surface, TogglePause, out _pauseText);
+            _pauseText.fontSizeMin = 12f;
+            _pauseText.textWrappingMode = TextWrappingModes.NoWrap;
             Top((RectTransform)pause.transform, 0f, 1f, 0.59f, 10f * scale, 42f * scale, 10f * scale);
-            _waveTimer = Text(_wavePanel, "Arrival Timer", string.Empty, 24, 17, TextAlignmentOptions.MidlineLeft);
+            _waveTimer = Text(_wavePanel, "Arrival Timer", string.Empty, 24, 12, TextAlignmentOptions.MidlineLeft);
+            _waveTimer.textWrappingMode = TextWrappingModes.NoWrap;
             Top(_waveTimer.rectTransform, 14f * scale, 1f, 0f, 56f * scale, 32f * scale, 12f * scale);
             RectTransform arrivalTrack = Box(_wavePanel, "Arrival Track", Track, false, false);
             Top(arrivalTrack, 14f * scale, 1f, 0f, 92f * scale, 7f * scale, 14f * scale);
@@ -155,10 +162,12 @@ namespace ResortEmpire.UI
                 label.fontSizeMax *= scale;
             }
 
+            _speedControls = AddSpeedControls(area);
             foreach (ServiceStatusView view in UnityEngine.Object.FindObjectsByType<ServiceStatusView>(FindObjectsSortMode.None))
                 InstallMapBadge(view);
 
             _wavePanel.gameObject.SetActive(false);
+            _speedControls.gameObject.SetActive(false);
             _sheet.gameObject.SetActive(false);
         }
 
@@ -190,6 +199,7 @@ namespace ResortEmpire.UI
 
             if (_sheet != null) CloseBuilding();
             if (_wavePanel != null) _wavePanel.gameObject.SetActive(false);
+            _speedControls.gameObject.SetActive(false);
             if (_start != null) _start.gameObject.SetActive(true);
             if (_layout != null && _layout.HudArea != null) _layout.RestoreLegacyFraming();
         }
@@ -213,6 +223,10 @@ namespace ResortEmpire.UI
             _wavePanel.sizeDelta = new Vector2(width, -112f);
             _wavePanel.anchoredPosition = new Vector2((1f - reveal) * width, -40f);
             _wavePanel.gameObject.SetActive(_waveVisible || reveal > 0f);
+            _speedControls.gameObject.SetActive(_waveVisible);
+            if (_waveVisible)
+                RefreshSpeedControls();
+
             _layout.SetWavePanelProgress(reveal);
 
             if (Time.unscaledTime < _refreshAt)
@@ -256,6 +270,66 @@ namespace ResortEmpire.UI
             _sheet.gameObject.SetActive(true);
             RefreshSheet();
             return true;
+        }
+
+
+        private RectTransform AddSpeedControls(RectTransform parent)
+        {
+            RectTransform group = Box(parent, "Wave Speed", Surface);
+            group.gameObject.AddComponent<Mask>();
+            group.anchorMin = Vector2.up;
+            group.anchorMax = Vector2.up;
+            group.pivot = Vector2.up;
+            group.anchoredPosition = new Vector2(48f, -20f);
+            group.sizeDelta = new Vector2(304f, 76f);
+
+            for (int i = 0; i < WaveSpeeds.Length; i++)
+            {
+                int speed = WaveSpeeds[i];
+                string caption = $"{speed}x";
+                float left = (float)i / WaveSpeeds.Length;
+                float right = (float)(i + 1) / WaveSpeeds.Length;
+                RectTransform segment = Box(group, "Wave Speed " + caption, Surface, true, false);
+                Place(segment, left, 0f, right, 1f);
+
+                UnityEngine.UI.Button button = segment.gameObject.AddComponent<UnityEngine.UI.Button>();
+                button.targetGraphic = segment.GetComponent<UnityEngine.UI.Image>();
+                ColorBlock colors = button.colors;
+                colors.disabledColor = Color.white;
+                button.colors = colors;
+                button.onClick.AddListener(() =>
+                {
+                    if (_wave.TrySetSpeed(speed))
+                        RefreshSpeedControls();
+                });
+                _speedButtons[i] = button;
+
+                TMP_Text label = Text(segment, "Label", caption, 34f, 22f, TextAlignmentOptions.Center);
+                label.textWrappingMode = TextWrappingModes.NoWrap;
+                Place(label.rectTransform, 0.1f, 0.04f, 0.9f, 0.96f);
+            }
+
+            for (int i = 1; i < WaveSpeeds.Length; i++)
+            {
+                float anchor = (float)i / WaveSpeeds.Length;
+                RectTransform divider = Box(group, "Speed Divider", Track, false, false);
+                Place(divider, anchor, 0f, anchor, 1f);
+                divider.sizeDelta = new Vector2(2f, 0f);
+            }
+
+            return group;
+        }
+
+
+        private void RefreshSpeedControls()
+        {
+            bool active = _wave.State == WaveState.WaveActive;
+            for (int i = 0; i < _speedButtons.Length; i++)
+            {
+                UnityEngine.UI.Button button = _speedButtons[i];
+                button.interactable = active;
+                button.image.color = _wave.SpeedMultiplier == WaveSpeeds[i] ? PressedSpeed : Surface;
+            }
         }
 
 

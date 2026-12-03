@@ -41,6 +41,8 @@ namespace ResortEmpire.Buildings
         // Null when the simulation is not configured on this object
         public ServiceBuilding Building { get; private set; }
 
+        internal IWaveContext WaveContext => _waveContext;
+
         internal ServiceDestination Destination => _destination;
 
 
@@ -183,7 +185,7 @@ namespace ResortEmpire.Buildings
             Building.SetWorkerAssigned(HasWorker);
 
             _capacityFreed = false;
-            Building.AdvanceTime(Time.deltaTime);
+            Building.AdvanceTime(_waveContext?.SimulationDeltaSeconds ?? Time.deltaTime);
 
             // Once per frame, after all completions: lets Requests seat the next waiting guests
             if (_capacityFreed)

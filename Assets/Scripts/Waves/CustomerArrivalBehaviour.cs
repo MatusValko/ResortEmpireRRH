@@ -409,8 +409,7 @@ namespace ResortEmpire.Waves
                     || (lastCustomer.transform.position - ShipExit.position).sqrMagnitude < 0.36f * 0.36f)
                 {
                     yield return null;
-                    if (_wave.State != WaveState.WavePaused)
-                        interval += Time.deltaTime;
+                    interval += _wave.SimulationDeltaSeconds;
                 }
             }
 
@@ -435,7 +434,7 @@ namespace ResortEmpire.Waves
                 if (_wave.State == WaveState.WavePaused)
                     continue;
 
-                elapsed += Time.deltaTime;
+                elapsed += _wave.SimulationDeltaSeconds;
                 float progress = Mathf.Clamp01(elapsed / duration);
                 Vector3 position = Vector3.Lerp(origin, destination, progress);
                 position.x += 4f * eastClearance * progress * (1f - progress);
