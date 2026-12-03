@@ -17,10 +17,16 @@ public class WorkersManagers : MonoBehaviour
     /// </summary>
     public event System.Action<Worker, ServiceBuildingBehaviour, ServiceBuildingBehaviour> WorkerAssigned;
 
+    internal System.Func<ServiceBuildingBehaviour, bool> OnBuildingTapped { get; set; }
+
     private bool isActive = true;
 
     [SerializeField] private Camera mainCamera;
     [SerializeField] private LayerMask interactableLayer;
+
+    [SerializeField] private Worker WorkerPrefab;
+
+    [SerializeField] private Transform[] WorkerSpawnPoints;
 
     [Header("UI ELEMENTS")]
     public GameObject UI;
@@ -32,6 +38,7 @@ public class WorkersManagers : MonoBehaviour
     private GameObject[] workers;
 
     private readonly List<RaycastResult> _uiRaycastResults = new();
+    private readonly Dictionary<ServiceBuildingBehaviour, Bounds> _modelHitBounds = new();
 
     void Start()
     {
@@ -49,6 +56,8 @@ public class WorkersManagers : MonoBehaviour
         foreach (GameObject buildingObject in buildings)
         {
             ServiceBuildingBehaviour building = buildingObject != null ? buildingObject.GetComponent<ServiceBuildingBehaviour>() : null;
+            if (building != null)
+                CacheModelHitBounds(building);
 
             if (CanAssignWorker(building))
             {
@@ -69,11 +78,7 @@ public class WorkersManagers : MonoBehaviour
             int randomIndex = Random.Range(0, availableBuildings.Count);
             ServiceBuildingBehaviour selectedBuilding = availableBuildings[randomIndex];
 
-            selectedBuilding.HasWorker = true;
-            selectedBuilding.assignedWorker = worker;
-            worker.assignedBuilding = selectedBuilding;
-
-            worker.transform.position = selectedBuilding.workerPoint.position;
+            PlaceWorker(selectedBuilding, worker);
 
             availableBuildings.RemoveAt(randomIndex);
 
@@ -81,10 +86,31 @@ public class WorkersManagers : MonoBehaviour
         }
     }
 
+    private void CacheModelHitBounds(ServiceBuildingBehaviour building)
+    {
+        foreach (Collider collider in building.GetComponentsInChildren<Collider>())
+        {
+            if (collider.enabled && (interactableLayer.value & (1 << collider.gameObject.layer)) != 0)
+                return;
+        }
+
+        if (building.TryGetModelBounds(out Bounds bounds))
+            _modelHitBounds.Add(building, bounds);
+    }
+
     private void Awake()
     {
         if (mainCamera == null)
             mainCamera = Camera.main;
+
+        if (WorkerPrefab == null || WorkerSpawnPoints == null)
+            return;
+
+        foreach (Transform point in WorkerSpawnPoints)
+        {
+            if (point != null)
+                Instantiate(WorkerPrefab, point.position, point.rotation, transform.root);
+        }
     }
 
     private void Update()
@@ -141,14 +167,66 @@ public class WorkersManagers : MonoBehaviour
             }
 
             ServiceBuildingBehaviour building = hit.collider.GetComponentInParent<ServiceBuildingBehaviour>();
-            if (building != null && building.assignedWorker != null)
-                TryAssignWorker(GetAvailableBuilding(), building.assignedWorker);
+            if (building != null)
+                TapBuilding(building);
+
+            return;
         }
+
+        ServiceBuildingBehaviour nearest = null;
+        float nearestDistance = 100f;
+        foreach (var entry in _modelHitBounds)
+        {
+            if (entry.Key.isActiveAndEnabled && entry.Key.Destination?.IsAvailable == true
+                && entry.Value.IntersectRay(ray, out float distance) && distance < nearestDistance)
+            {
+                nearest = entry.Key;
+                nearestDistance = distance;
+            }
+        }
+
+        if (nearest != null)
+            TapBuilding(nearest);
+    }
+
+    private void TapBuilding(ServiceBuildingBehaviour building)
+    {
+        if (OnBuildingTapped?.Invoke(building) != true && building.assignedWorker != null)
+            TryAssignWorker(GetAvailableBuilding(), building.assignedWorker);
     }
 
     public void TryAssignWorker(ServiceBuildingBehaviour building, Worker worker)
     {
         AssignWorker(building, worker);
+    }
+
+    public bool TryOpenWithWorker(ServiceBuildingBehaviour building)
+    {
+        if (building == null || building.Building == null || building.Building.IsUnlocked)
+            return false;
+
+        if (!building.isActiveAndEnabled || building.workerPoint == null || WorkerPrefab == null || workers == null)
+        {
+            Debug.LogError($"Cannot open '{building.name}': assign its worker point and initialize the worker manager.", this);
+            return false;
+        }
+
+        Transform position = building.workerPoint;
+        Worker worker = Instantiate(WorkerPrefab, position.position, position.rotation, transform.root);
+        System.Array.Resize(ref workers, workers.Length + 1);
+        workers[workers.Length - 1] = worker.gameObject;
+        PlaceWorker(building, worker);
+        building.Building.Unlock();
+        return true;
+    }
+
+    private static void PlaceWorker(ServiceBuildingBehaviour building, Worker worker)
+    {
+        building.HasWorker = true;
+        building.assignedWorker = worker;
+        worker.assignedBuilding = building;
+        worker.transform.SetPositionAndRotation(worker.GetStandingPosition(building), building.workerPoint.rotation);
+        building.Building?.SetWorkerAssigned(true);
     }
 
     public void AssignWorker(ServiceBuildingBehaviour building, Worker worker)
@@ -203,7 +281,7 @@ public class WorkersManagers : MonoBehaviour
             UI.SetActive(false);
     }
 
-    private bool CanAssignWorker(ServiceBuildingBehaviour building)
+    internal bool CanAssignWorker(ServiceBuildingBehaviour building)
     {
         if (building == null || !building.isActiveAndEnabled || building.workerPoint == null
             || building.HasWorker || building.assignedWorker != null)
@@ -243,7 +321,7 @@ public class WorkersManagers : MonoBehaviour
 
     public void HighlightAvailableBuildings(bool highlight)
     {
-        if (buildings == null)
+        if (buildings == null || string.IsNullOrEmpty(shaderPropertyName))
             return;
 
         foreach (GameObject buildingObject in buildings)
@@ -273,7 +351,7 @@ public class WorkersManagers : MonoBehaviour
 
     public void CancelHighlightBuildings()
     {
-        if (buildings == null)
+        if (buildings == null || string.IsNullOrEmpty(shaderPropertyName))
             return;
 
         foreach (GameObject buildingObject in buildings)

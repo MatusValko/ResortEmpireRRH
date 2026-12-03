@@ -25,6 +25,8 @@ namespace ResortEmpire.Waves
 
         public bool IsSequenceComplete { get; private set; }
 
+        public bool CanConfirmResult => !_isPublishing && State == WaveState.WaveComplete && !IsSequenceComplete;
+
         public event Action WaveChanged;
 
         public event Action<WaveState> StateChanged;
@@ -37,13 +39,19 @@ namespace ResortEmpire.Waves
 
 
         public WaveController(WaveCatalog catalog)
+            : this(catalog, 1)
+        {
+        }
+
+
+        internal WaveController(WaveCatalog catalog, int startFromWave)
         {
             if (catalog == null)
                 throw new ArgumentNullException(nameof(catalog));
 
             _catalog = catalog;
-            CurrentWave = catalog.GetWave(1);
-            CurrentWaveNumber = 1;
+            CurrentWave = catalog.GetWave(startFromWave);
+            CurrentWaveNumber = startFromWave;
             State = WaveState.AwaitingWave;
         }
 
@@ -83,7 +91,7 @@ namespace ResortEmpire.Waves
 
         public bool TryConfirmResult()
         {
-            if (_isPublishing || State != WaveState.WaveComplete || IsSequenceComplete)
+            if (!CanConfirmResult)
                 return false;
 
             if (CurrentWaveNumber == WaveCatalog.RequiredWaveCount)

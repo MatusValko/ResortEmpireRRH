@@ -15,15 +15,15 @@
 | Reception | Rooms | Od začiatku |
 | Restaurant | Food | Od začiatku |
 | Beach Bar | Drinks | Od začiatku |
-| Pool | Relax | Po Wave 3 a zakúpení |
-| Bungalows | OceanView | Po Wave 6 a zakúpení |
+| Pool | Relax | Od Wave 4 |
+| Bungalows | OceanView | Od Wave 7 |
 
-Požiadavky zamknutých služieb sa negenerujú, kým hráč príslušnú budovu nezakúpi.
+Požiadavky zamknutých služieb sa negenerujú. Po potvrdení výsledku vlny 3 alebo 6 sa budova otvorí automaticky a dostane jedného nového pracovníka.
 
 ### Priradenie služby budove
 
-Korene prefabov Reception, Restaurant a BeachBar majú komponent `ServiceDestination`:
-Rooms → Reception, Food → Restaurant, Drinks → BeachBar.
+Korene prefabov Hotel, Caffe a Bar majú komponent `ServiceDestination`:
+Rooms → Hotel, Food → Caffe, Drinks → Bar.
 Ostatné systémy čítajú `ServiceDestination.Service`; názov GameObjectu ani text
 nad budovou nie sú identifikátorom služby. Používa sa existujúci `ServiceType`.
 Voliteľné pole `Receiver` odkazuje na komponent Buildings implementujúci
@@ -38,10 +38,16 @@ počty otvorených služieb a čas príchodu z aktuálnej konfigurácie; zmeny p
 vlny ovplyvnia až ďalší štart. Pripojenie uprostred rozbehnutej vlny sa odmietne.
 
 `Tick()` používa iba `IWaveContext.ElapsedSeconds`, nemá druhý časovač.
-Pre N požiadaviek služby sú termíny D/N, 2D/N, …, D, kde D je čas z konfigurácie
-(predvolene 90 s). Pri dlhšom kroku spracuje všetky splatné príchody v poradí
-ich termínov; rovnaký termín rozhodne poradie `ServiceType`. Opakované volanie
-nevytvára duplikáty. Počas pauzy príchody stoja.
+Pre N požiadaviek celej vlny sú termíny D/N, 2D/N, …, D, kde D je čas z konfigurácie
+(predvolene 90 s). Pri každom príchode generátor náhodne vyberie z otvorených
+služieb so zostávajúcou kvótou. Každá z nich má rovnakú šancu a po vyčerpaní kvóty
+sa z výberu vyradí. Pri dlhšom kroku spracuje všetky splatné príchody v poradí.
+Opakované volanie nevytvára duplikáty. Počas pauzy príchody stoja.
+
+Hostia vystúpia z lode a prídu na zhromaždisko bez pridelenej budovy.
+`CustomerArrivalBehaviour` pridelí najstaršiu čakajúcu požiadavku prvému pripravenému
+hosťovi a pošle ho po trase danej služby. Požiadavka vytvorená pred príchodom hostí
+čaká na zhromaždisku do najbližšieho priradenia.
 
 - `RequestCreated(RequestArrival)` oznámi každú požiadavku: `Id`, `WaveNumber`,
   `Service` a `ScheduledTimeSeconds`. ID sa medzi vlnami jedného generátora neopakuje.
@@ -55,17 +61,16 @@ nevytvára duplikáty. Počas pauzy príchody stoja.
 `RequestArrivalsBehaviour` sa pripája k `WaveStarted` a volá `Tick` v `LateUpdate`,
 po aktualizácii času vĺn. Inicializuje sa v `Start` po všetkých `Awake`;
 `DefaultExecutionOrder(-100)` zabezpečí pripojenie pred bežnými `Start` s poradím 0.
-V scéne má explicitné referencie na kontrolér a tri `ServiceDestination`.
-`IsAvailable` vyžaduje odomknutý a aktívny zapnutý destination; Pool a Bungalows
-tu zatiaľ nemajú destination. Buildings nastavuje dostupnosť cez `SetUnlocked(bool)`;
-samotný nákup, podmienky odomknutia a rozširovanie rezortu nie sú implementované.
+V scéne má explicitné referencie na kontrolér a päť `ServiceDestination`.
+`IsAvailable` vyžaduje odomknutý a aktívny zapnutý destination.
+`BuildingUnlocksBehaviour` pri zmene vlny otvorí Pool alebo Bungalows a skryje označenie zámku.
 Prázdne destinations, chýbajúce referencie alebo zmeškaný štart znamenajú jasnú
 chybu a vypnutie adaptéra. Spustenie vlny patrí do `Start` po inicializácii adaptéra
 alebo do neskoršieho hráčskeho pokynu, nie do `Awake`.
 
 Generátor neobsluhuje požiadavky a neposiela odhad `UnfinishedRequests` do
-`WaveController`. `ArrivalsFinished` nie je dokončenie vlny. Po pripojení
-sledovania obsluhy bude vlastník požiadaviek posielať skutočný `WaveProgress`.
+`WaveController`. `ArrivalsFinished` nie je dokončenie vlny; adaptér
+`RequestArrivalsBehaviour` hlási skutočný `WaveProgress` vrátane aktívnej obsluhy.
 Obslužné callbacky majú byť na hlavnom vlákne a nemajú vyhadzovať výnimky.
 `RequestCreated` oznamuje vytvorenie, nie potvrdené prijatie radom. Počty a ID sú
 aktualizované pred callbackom. Ak odberateľ vyhodí výnimku, tá sa propaguje;
@@ -74,25 +79,26 @@ Pripojený rad preto uloží požiadavku pred prvým pokusom o odovzdanie budove
 
 ### Smerovanie a FIFO rady
 
-`RequestQueues` vlastní samostatný FIFO rad pre každý `ServiceType`. Dostane
-`IWaveContext` a funkciu `Func<ServiceType, QueuedRequest, bool>` pre odovzdanie
-budove; nepotrebuje poznať jej implementáciu ani počet miest.
+`RequestQueues` v hernej scéne vlastní jeden `BuildingQueue` pre každý
+`ServiceDestination`. Trasa určí konkrétnu budovu, označené pozície radu a
+bod obsluhy. Simulácia bez vizuálnych hostí používa logické FIFO rady podľa služby.
 
 - `TryBeginWave()` inicializuje rad pri štarte vlny. Nezahodí čakajúce ani práve
   obsluhované požiadavky predchádzajúcej vlny a nepripojí sa uprostred vlny.
-- `TryEnqueue(RequestArrival)` uloží požiadavku, odmietne duplikáty a cudziu vlnu
-  a skúsi odovzdať čelo radu. Staršie požiadavky majú prednosť.
-- `QueuedRequest.WaitingSinceSeconds` je herný čas prijatia do radu v rámci vlny,
-  nie plánovaný termín príchodu. Opakované pokusy ho nemenia; pauza čas neposúva.
-- `Dispatch(service)` odovzdáva požiadavky, kým ich príjemca prijíma. Požiadavka
-  sa odstráni iba po `true`; `false` ponechá čelo aj ostatné požiadavky v rade.
-- `TotalWaiting`, `GetWaitingCount(service)` a `TryPeekWaiting` poskytujú read-only
-  prehľad. Prijaté požiadavky už nie sú v tomto počte, ale ešte nie sú vybavené.
-
-`RequestArrivalsBehaviour` pripája `RequestCreated` k radom a smeruje podľa
-`ServiceDestination.Service`. Nový príchod, návrat z pauzy, opätovné zapnutie
-adaptéra alebo udalosť `CapacityAvailable` spustia pokus o odovzdanie.
-Kapacita sa nekontroluje každý snímok. Počas pauzy sa nič neodovzdáva.
+- `RequestCreated` pridá požiadavku medzi nevyriešené. Po priradení hosťa
+  rezervuje jeho rad miesto na konci. Ak je všetkých osem pozícií rezervovaných,
+  hosť zostáva na zhromaždisku, kým sa neuvoľní miesto.
+- `QueuedRequest.WaitingSinceSeconds` je herný čas prvého obsadenia pozície v rade.
+  Posun v rade ho nemení; pauza čas neposúva.
+- Keď prvý hosť stojí na čele radu, `DispatchBuildingQueues()` mu môže rezervovať
+  voľné miesto. Hosť odíde k bodu obsluhy a rad sa posunie. Rezervácia drží miesto,
+  ale čas obsluhy začne plynúť až po príchode hosťa k bodu obsluhy.
+- `GetWaitingCount(destination)` a `TryPeekWaiting` čítajú počet a čas hostí,
+  ktorí už obsadili pozíciu. Hosť na ceste a hosť čakajúci na zhromaždisku
+  sa započítavajú do nevyriešených požiadaviek vlny.
+- Nad čelom radu sa po uplynutí `PatienceGrace` zobrazí osobný čas a kruhový
+  ukazovateľ trpezlivosti. Klesá po `PatienceLimit` a pri rezervovaní miesta sa
+  skryje. Nad radom sa zobrazuje najdlhší aktuálny čas čakania.
 
 Buildings má implementovať `IRequestReceiver.TryAccept(QueuedRequest)`:
 vrátiť `true` až po prijatí a rezervovaní miesta, pri plnej budove `false`.
@@ -105,9 +111,9 @@ kontrakt a môže pri opakovaní vytvoriť duplicitnú obsluhu.
 ### Začiatok a dokončenie obsluhy
 
 Po potvrdenom prijatí sa v `RequestQueues` uloží nemenný `RequestServiceRecord`:
-`Queued`, `ServiceStartedSeconds`, `WaitingDurationSeconds` a `IsCompleted`.
-Čakanie je rozdiel herného času začiatku obsluhy a prijatia do radu; potom už
-nerastie. Okamžitý príjem má nulové čakanie, pauza sa do čakania nepripočíta.
+`Queued`, `ServiceStartedSeconds`, `WaitingEndedSeconds`, `WaitingDurationSeconds`
+a `IsCompleted`. Čakanie končí pri rezervovaní miesta, keď hosť opustí rad.
+Cesta k bodu obsluhy a pauza sa do čakania nepripočítajú.
 Rad nemá timeout a čakajúci zákazníci neodchádzajú.
 
 - `RequestStarted(record)` oznámi potvrdený začiatok obsluhy.
@@ -117,7 +123,7 @@ Rad nemá timeout a čakajúci zákazníci neodchádzajú.
 - `TryGetServiceRecord(id, out record)` vráti snapshot prijatej alebo dokončenej
   požiadavky. Dokončené záznamy zostávajú do štartu ďalšej vlny.
 - `TotalInService`, `TotalCompleted` a `TotalUnfinished` sú read-only počty.
-  `TotalUnfinished` zahŕňa čakajúcich aj obsluhovaných; prijatie ho neznižuje.
+  `TotalUnfinished` zahŕňa aj hostí na ceste a pred vstupom do radu; prijatie ho neznižuje.
 
 Buildings drží prijatý `QueuedRequest` a vykonáva vlastnú obsluhu. Po jej skončení
 zavolá `RequestArrivalsBehaviour.Queues.TryCompleteRequest(request.Request)`.
@@ -134,11 +140,10 @@ zamknutí zostanú existujúce a prichádzajúce požiadavky v rade a neodovzdá
 budove. Odomknutie oznámi dostupnosť a obnoví odovzdávanie vo FIFO poradí;
 už prebiehajúca obsluha sa neruší.
 
-V aktuálnej scéne ešte nie sú implementované Buildings a polia `Receiver` sú
-prázdne, takže požiadavky zostávajú v radoch. Testy používajú iba testovacích
-príjemcov. Automatické hlásenie `WaveProgress` zatiaľ nie je pripojené;
-nulový `TotalWaiting` neukončuje vlnu. Pre budúce prepojenie je pripravený
-`TotalUnfinished` vrátane aktívnej obsluhy, nie odhad podľa voľných miest.
+V scéne sú Requests a Buildings prepojené cez `ServiceBuildingBehaviour`.
+`RequestArrivalsBehaviour.LateUpdate()` automaticky hlási `WaveProgress`
+po spracovaní príchodov. Vlna končí po uzavretí príchodov a pri
+`TotalUnfinished == 0`, nie iba pri prázdnych radoch.
 
 ## WaveController
 
@@ -156,6 +161,7 @@ Ostatné stavy z Build Documentu sú pripravené na neskoršiu implementáciu.
 - `TryStartWave()` — spustenie vlny.
 - `TryReportProgress(WaveProgress)` — aktualizácia priebehu požiadaviek.
 - `TryConfirmResult()` — potvrdenie výsledku a príprava ďalšej vlny.
+- `CanConfirmResult` — prechod je dostupný mimo publikovania udalostí; UI potvrdzuje cez `WaveResultsBehaviour`, aby neobišlo odmeny.
 - `TryPause()` / `TryResume()` — pozastavenie a obnovenie.
 - `AdvanceTime(deltaTime)` — aktualizácia herného času.
 
@@ -164,6 +170,17 @@ Po potvrdení ôsmej vlny sa sekvencia ukončí. Opakované a neplatné prechody
 Ak chýba katalóg alebo je neplatný, `WaveControllerBehaviour` pri `Awake` vypíše
 konkrétnu chybu s názvom objektu a komponent vypne.
 
+## Hodnotenie a odmeny vlny
+
+- `WaveRatingCatalog` obsahuje validované hranice čakania, spokojnosti a ratingu; `WaveSatisfaction` ho overí pri vytvorení a hodnotí iba dokončené požiadavky.
+- `WaveResultsBehaviour` pri `WaveCompleted` vytvorí nemenný `WaveResult` (počty, spokojnosť, rating, Coins, Energy, Resort Value) a publikuje `ResultReady`. `StateChanged(WaveComplete)` prichádza skôr a ešte nezaručuje hotový výsledok.
+- Pred vytvorením výsledku sa spokojnosť a zárobok obnovia z `RequestQueues.GetCompletedRecords()`, aby nezáviseli od poradia callbackov poslednej požiadavky. Results aj Economy obnovujú históriu aj po opätovnom zapnutí.
+- `ResortWindows` zobrazuje `WaveResult` cez `ResultReady`; tlačidlo volá `Results.TryConfirmResult()`. Najprv sa raz vyplatia zmrazené odmeny, až potom sa potvrdí ďalšia vlna. Pri pretečení zostatku sa nič nevyplatí a výsledok ostáva otvorený.
+- `EconomyCatalog` nastavuje Coins podľa služieb a násobiča ratingu, Energy podľa ratingu (0/1/2/3/5/5) a prírastok Resort Value. Prázdna vlna nemá odmeny. Energy nemá herný cap ani regeneráciu; Resort Value sa nemíňa.
+- Počas vlny `ServiceStatusView` ukazuje rady a jednoduché upozornenia na chýbajúceho pracovníka alebo dlhé čakanie. Spokojnosť a rating sa zobrazujú až vo výsledku.
+
+Podrobné pravidlá a dočasný tuning: [wave-rating-notes.md](wave-rating-notes.md).
+
 ## Integrácia systémov
 
 | Systém | Zodpovednosť |
@@ -171,6 +188,7 @@ konkrétnu chybu s názvom objektu a komponent vypne.
 | Waves | Stav, čas a ukončenie vlny |
 | Requests | Príchody, FIFO rady a sledovanie požiadaviek |
 | Buildings | Kapacita a obsluha zákazníkov |
+| Economy | Zárobok za obsluhu a jednorazové vyplatenie odmien |
 | UI | Zobrazenie údajov a ovládanie |
 
 **Pravidlá integrácie:**
@@ -182,7 +200,7 @@ konkrétnu chybu s názvom objektu a komponent vypne.
 - Pri `WavePaused` sa zastaví herný čas; ostatné systémy musia pozastaviť vlastnú simuláciu.
 - Stav sa zatiaľ uchováva iba v pamäti, bez trvalého ukladania.
 
-Konkrétne rozhrania medzi Requests a Buildings treba potvrdiť s ich autormi.
+Prepojenie Requests, Buildings, Economy a výsledkov je zapojené v scéne `Game`.
 
 ## Testovanie
 
@@ -193,9 +211,11 @@ Edit Mode testy v Unity Test Runner:
 - `RequestArrivalsTests` (`RequestArrivals`) — presné počty, časovanie, filtrovanie služieb, pauza a opakované volania; katalóg aj dostupnosť sú vytvorené v pamäti.
 - `RequestQueuesTests` (`RequestQueues`) — FIFO, smerovanie, plné/voľné miesta, zmrazenie čakania, dokončenie práve raz, počty nedokončených, zamknuté budovy, pauza, duplikáty, výnimky a opakované vstupy; príjemcovia a katalóg sú testovacie.
 - `WaveControllerTests` — stavy, prechody, udalosti, pauza a ukončenie ôsmej vlny.
+- `WaveRatingCatalogTests`, `WaveSatisfactionTests` — validácia, čakanie, váhy služieb, hranice ratingu a Perfect bez zaokrúhľovania.
+- `WaveResultsTests`, `EconomyCatalogTests`, `WaveEarningsTests` — poradie udalostí, obnova histórie, konfigurácia odmien, jednorazová výplata a pretečenie zostatkov.
+- `ServiceStatusViewTests` — upozornenia, hranica čakania, zmena pracovníka, prázdny rad a pauza.
 - `PrototypeWavePresetTests` — explicitná kontrola pôvodných hodnôt z Build Documentu.
 
 Testy kontroléra používajú vlastný dočasný katalóg v pamäti, nie herný asset.
-Po integrácii Requests/Buildings treba overiť spoločnú pauzu a správny okamih
-`ArrivalsComplete`. Edit Mode test callbacku nenahrádza pozastavenie aplikácie
+Spoločná pauza a okamih `ArrivalsComplete` sú pokryté testami. Edit Mode test callbacku nenahrádza pozastavenie aplikácie
 na skutočnom Android zariadení.
