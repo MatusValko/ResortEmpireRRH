@@ -1,0 +1,731 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using ResortEmpire.Buildings;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+namespace ResortEmpire.EditorTools
+{
+    /// <summary>
+    /// Generates the low-poly construction sites shown in place of locked buildings:
+    /// the shared ConstructionSite.prefab (sandy plot with a dashed outline, a red-white barrier behind two traffic
+    /// cones on diagonal corners, a plank stack and a sign post that carries the in-game lock label) and per-building
+    /// variants with small "stories" made from meshes and materials of the real building models.
+    /// Opens Game.unity to read the building models and assigns the prefabs to BuildingUnlocksBehaviour.
+    ///
+    /// Prefabs are in metres and are never scaled at runtime: props have the same world size on every site, only the
+    /// plot (sand, outline, barrier length, prop positions) follows the building (see ConstructionSiteLayout).
+    /// Layouts below are written in "plot units": a 4 x 2.6 grid whose front faces -Z.
+    /// </summary>
+    internal static class ConstructionSitePrefabGenerator
+    {
+        private const string PrefabFolder = "Assets/Prefabs/Buildings";
+        private const string SharedPrefabPath = PrefabFolder + "/ConstructionSite.prefab";
+        private const string PoolPrefabPath = PrefabFolder + "/ConstructionSite_Pool.prefab";
+        private const string BungalowPrefabPath = PrefabFolder + "/ConstructionSite_Bungalow.prefab";
+        private const string MaterialFolder = "Assets/Materials/ConstructionSite";
+        private const string MeshFolder = "Assets/3dModels/ConstructionSite";
+        private const string ConeMeshPath = MeshFolder + "/TrafficCone.asset";
+        private const string GameScenePath = "Assets/Scenes/Game.unity";
+        private const string SharedPrefabField = "ConstructionSitePrefab";
+        private const string VariantField = "ConstructionSiteVariant";
+
+        /// <summary>Metres per plot unit for the shared props (cone, planks, post, barrier...), the same on every site.</summary>
+        internal const float PropScale = 1.15f;
+        private static readonly Vector2 PlotUnits = new(4f, 2.6f);
+
+        private const float PlotHeight = 0.05f;
+        private const float BarrierInset = 0.3f;
+        // Fixed lengths in metres, equal on every site: longer sides get more segments, never longer ones.
+        internal const float TapeSegment = 0.5f;
+        internal const float DashLength = 0.28f;
+        internal const float DashGap = 0.15f;
+        // Owner's edit (Dec 3, 21:37): 2 m sign post without a cap; the lock label stands on its top.
+        internal const float SignPostHeight = 2f;
+        // Plot-space yaw that turns the deck chair meshes towards the camera and the sea (checked on a yaw sheet).
+        private const float ChairYaw = 183f;
+        // Deck chairs are a little larger than on the terrace so the story reads from the game camera (same on any site).
+        private const float ChairEnlarge = 1.2f;
+
+        private static Material _sand;
+        private static Material _outline;
+        private static Material _timber;
+        private static Material _timberLight;
+        private static Material _barrierRed;
+        private static Material _barrierWhite;
+        private static Material _coneOrange;
+        private static Mesh _coneMesh;
+
+
+        /// <summary>Arrangement of the shared elements, in plot units.</summary>
+        private sealed class SiteOptions
+        {
+            public float Fill = ConstructionSiteLayout.Settings.DefaultFill;
+            public bool AlignToModelYaw;
+            public float YawOffset;
+            public bool BarrierOnRight;
+            public Vector2 ConeFront = new(-1.25f, -0.98f);
+            public Vector2 ConeBack = new(1.68f, 0.55f);
+            public Vector2 Planks = new(0.9f, -0.55f);
+            public Vector2 Post = new(-0.35f, 0.62f);
+        }
+
+
+        /// <summary>World pose and plot size of a site, computed exactly like at runtime (metres, no scale).</summary>
+        private readonly struct SiteFrame
+        {
+            public readonly Vector3 Position;
+            public readonly Quaternion Rotation;
+            public readonly Vector2 Plot;
+
+            public SiteFrame(Vector3 position, Quaternion rotation, Vector2 plot)
+            {
+                Position = position;
+                Rotation = rotation;
+                Plot = plot;
+            }
+
+            public Vector3 ToLocal(Vector3 world) => Quaternion.Inverse(Rotation) * (world - Position);
+
+            /// <summary>Plot units (4 x 2.6 grid) to metres on this plot.</summary>
+            public Vector2 Map(Vector2 units) => new(units.x * Plot.x / PlotUnits.x, units.y * Plot.y / PlotUnits.y);
+        }
+
+
+        /// <summary>
+        /// Batchmode entry only (no editor menu, so the prefabs are not regenerated by an accidental click):
+        /// -batchmode -executeMethod ResortEmpire.EditorTools.ConstructionSitePrefabGenerator.GenerateAndAssignBatch.
+        /// Regenerating replaces hand edits of the prefabs; move such edits into this generator first.
+        /// </summary>
+        public static void GenerateAndAssignBatch()
+        {
+            int exitCode = 0;
+            try
+            {
+                GenerateAll();
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+                exitCode = 1;
+            }
+
+            if (Application.isBatchMode)
+                EditorApplication.Exit(exitCode);
+        }
+
+        private static void GenerateAll()
+        {
+            CreateSharedAssets();
+            var scene = EditorSceneManager.OpenScene(GameScenePath, OpenSceneMode.Single);
+            Physics.SyncTransforms();
+
+            BuildingUnlocksBehaviour unlocks = UnityEngine.Object.FindObjectsByType<BuildingUnlocksBehaviour>(FindObjectsInactive.Include)
+                .FirstOrDefault() ?? throw new InvalidOperationException($"No BuildingUnlocksBehaviour in {GameScenePath}");
+
+            GameObject shared = SavePrefab(SharedPrefabPath, root => BuildBase(root, new SiteOptions(), PlotUnits * PropScale));
+            GameObject pool = BuildVariant(PoolPrefabPath, FindModel("Pool", "pool_RRH"), PoolOptions(), BuildPoolStory);
+            GameObject bungalow = BuildVariant(BungalowPrefabPath, FindModel("Bungalows", "boongalo_RRH"), BungalowOptions(), BuildBungalowStory);
+
+            var serialized = new SerializedObject(unlocks);
+            serialized.FindProperty(SharedPrefabField).objectReferenceValue = shared;
+            SerializedProperty entries = serialized.FindProperty("Entries");
+            for (int i = 0; i < entries.arraySize; i++)
+            {
+                SerializedProperty entry = entries.GetArrayElementAtIndex(i);
+                string building = entry.FindPropertyRelative("Building").objectReferenceValue?.name;
+                GameObject variant = building switch
+                {
+                    "Pool" => pool,
+                    "Bungalows" => bungalow,
+                    _ => null
+                };
+                entry.FindPropertyRelative(VariantField).objectReferenceValue = variant;
+                Debug.Log($"Assigned construction site for {building}: {(variant != null ? AssetDatabase.GetAssetPath(variant) : SharedPrefabPath + " (shared)")}");
+            }
+
+            if (serialized.ApplyModifiedPropertiesWithoutUndo())
+            {
+                EditorSceneManager.MarkSceneDirty(scene);
+                if (!EditorSceneManager.SaveScene(scene))
+                    throw new InvalidOperationException($"Could not save {GameScenePath}");
+            }
+
+            AssetDatabase.SaveAssets();
+        }
+
+        private static Transform FindModel(string building, string model)
+        {
+            ServiceBuildingBehaviour behaviour = UnityEngine.Object.FindObjectsByType<ServiceBuildingBehaviour>(FindObjectsInactive.Include)
+                .FirstOrDefault(candidate => candidate.name == building)
+                ?? throw new InvalidOperationException($"Building {building} not found in {GameScenePath}");
+
+            return behaviour.transform.Find(model) ?? throw new InvalidOperationException($"Model {model} not found under {building}");
+        }
+
+        private static GameObject SavePrefab(string path, Action<Transform> build)
+        {
+            GameObject root = new(Path.GetFileNameWithoutExtension(path));
+            try
+            {
+                build(root.transform);
+                GameObject prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
+                Debug.Log($"Saved construction site prefab {path}");
+                return prefab;
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        private static GameObject BuildVariant(string path, Transform model, SiteOptions options,
+            Action<Transform, Transform, SiteFrame> story)
+        {
+            // Same computation as BuildingConstructionSiteVisuals at runtime, so the variant is stored at exactly the
+            // plot it gets in the game and parts of the real building stand at their real place.
+            var layout = new ConstructionSiteLayout.Settings(PlotUnits * PropScale, options.Fill, options.AlignToModelYaw, options.YawOffset);
+            if (!ConstructionSitePlacement.TryComputeFrame(model, layout, out Vector3 position, out Quaternion rotation, out Vector2 plot))
+                throw new InvalidOperationException($"No renderers in {model.name}");
+
+            if (ConstructionSitePlacement.TryGetGroundHeight(position, model, out float ground))
+                position.y = ground;
+
+            ConstructionSitePlacement.FitOnLand(ref position, rotation, ref plot, model);
+            var frame = new SiteFrame(position, rotation, plot);
+            Debug.Log($"Site frame for {model.name}: position={position} yaw={rotation.eulerAngles.y:F1} plot={plot.x:F2} x {plot.y:F2} m");
+            return SavePrefab(path, root =>
+            {
+                BuildBase(root, options, plot);
+                story(root, model, frame);
+            });
+        }
+
+
+        // ---------- Variants ----------
+
+        /// <summary>Pool layout; positions marked "user" are the owner's hand edits of ConstructionSite_Pool.prefab.</summary>
+        private static SiteOptions PoolOptions() => new()
+        {
+            // The plot is turned with the pool (its long side follows the pool basin), front towards the camera.
+            AlignToModelYaw = true,
+            YawOffset = 180f,
+            Fill = 0.85f,
+            BarrierOnRight = true,                  // user: barrier on the back and right sides
+            ConeFront = new Vector2(-1.688f, -0.98f), // user: cone in the very front-left corner
+            ConeBack = new Vector2(1.43f, 0.8f),      // user: cone inside the back-right barrier corner
+            Planks = new Vector2(0.85f, -0.65f),      // user: planks moved to the front right
+            Post = new Vector2(0.25f, 0.62f)
+        };
+
+        private static SiteOptions BungalowOptions() => new()
+        {
+            AlignToModelYaw = true,
+            YawOffset = 270f,
+            Planks = new Vector2(-0.75f, -0.3f),
+            Post = new Vector2(-0.45f, 0.62f)
+        };
+
+        /// <summary>
+        /// Pool: the first bamboo frame of the entrance pergola is already up (real posts and beam at their real place)
+        /// with a lifebuoy hung on it like on the finished pool; a spare bamboo and a ball lie on the plot.
+        /// </summary>
+        private static void BuildPoolStory(Transform root, Transform model, SiteFrame frame)
+        {
+            // Parts that belong to the finished pool stay at their real place: a rigid group, never re-laid.
+            Transform pergola = NewGroup(root, "Story Pool pergola");
+            Renderer posts = FindPart(model, "Cube.031");
+            CopyAtRealPlace(pergola, posts, frame, "Pergola posts");
+            (Vector3 postA, Vector3 postB) = GetPostTops(posts, frame);
+            Vector3 span = postB - postA;
+            GameObject beam = CopyPart(pergola, FindPart(model, "Cube.034"), 1f, "Pergola beam");
+            AlignBamboo(beam, span, span.magnitude + 0.3f);
+            Vector3 middle = (postA + postB) * 0.5f;
+            PlaceByBounds(beam, new Vector2(middle.x, middle.z), Mathf.Max(postA.y, postB.y) - 0.06f);
+
+            // User edit: one lifebuoy hangs on the left pergola post (the second "goal" lifebuoy was removed).
+            Vector3 leftTop = postA.x < postB.x ? postA : postB;
+            GameObject ring = CopyPart(pergola, FindPart(model, "krug2.003"), 1f, "Lifebuoy on pergola");
+            ring.transform.localRotation = Quaternion.Euler(270f, 236.852f, 0f);
+            PlaceCenter(ring, leftTop + HungLifebuoyOffset);
+
+            // User edit (21:37): the whole pergola frame (posts, beam, lifebuoy) moved 0.44 m towards the plot front.
+            foreach (Transform part in pergola)
+                part.localPosition += PergolaUserShift;
+
+            // Loose things on the plot follow the plot layout.
+            Transform loose = NewGroup(root, "Story Pool");
+            ConstructionSiteStretch.Set(loose.gameObject, ConstructionSiteStretch.StretchMode.LayoutGroup);
+            GameObject spare = CopyPart(loose, FindPart(model, "Cube.035"), 1f, "Spare bamboo");
+            AlignBamboo(spare, Quaternion.Euler(0f, -15f, 0f) * Vector3.right, 0f);
+            SitOnPlot(spare, frame.Map(new Vector2(0.326f, 0.18f)));      // user: moved to the plot middle
+            spare.transform.localPosition += SpareBambooUserShift;
+            GameObject ball = CopyPart(loose, FindPart(model, "ball.002"), 1f, "Ball");
+            SitOnPlot(ball, frame.Map(new Vector2(-0.938f, -0.75f)), 0.01f); // user: in front of the pergola
+            LogLayout(pergola);
+            LogLayout(loose);
+        }
+
+        /// <summary>Offset (m) of the hung lifebuoy's centre from the top of the left pergola post (owner's placement).</summary>
+        private static readonly Vector3 HungLifebuoyOffset = new(-0.078f, -0.136f, 0.004f);
+
+        // Owner's hand edits of ConstructionSite_Pool.prefab (Dec 3, 21:37), in site metres.
+        private static readonly Vector3 PergolaUserShift = new(0f, 0f, -0.437f);
+        private static readonly Vector3 SpareBambooUserShift = new(0.813f, 0f, -0.813f);
+
+        /// <summary>Bungalows: the builders rest on two deck chairs taken from the real bungalow terrace.</summary>
+        private static void BuildBungalowStory(Transform root, Transform model, SiteFrame frame)
+        {
+            Transform story = NewGroup(root, "Story Bungalows");
+            ConstructionSiteStretch.Set(story.gameObject, ConstructionSiteStretch.StretchMode.LayoutGroup);
+            string[] chairs = { "Plane.023", "Plane.024" };
+            for (int i = 0; i < chairs.Length; i++)
+            {
+                GameObject chair = CopyPart(story, FindPart(model, chairs[i]), ChairEnlarge, $"Deck chair {i + 1}");
+                // The chair meshes are upright in their own space (the model only turns them around Y):
+                // both chairs face the plot front, slightly turned to each other.
+                chair.transform.localRotation = Quaternion.Euler(0f, ChairYaw + (i == 0 ? -12f : 12f), 0f);
+                SitOnPlot(chair, frame.Map(new Vector2(0.45f + i * 0.8f, -0.25f)), 0.01f);
+            }
+
+            LogLayout(story);
+        }
+
+
+        // ---------- Copying parts of the real models ----------
+
+        private static Renderer FindPart(Transform model, string name)
+        {
+            return model.GetComponentsInChildren<Renderer>(true).FirstOrDefault(renderer => renderer.name == name)
+                ?? throw new InvalidOperationException($"Part {name} not found in {model.name}");
+        }
+
+        /// <summary>Copy of a model part with its real world size times <paramref name="enlarge"/>.</summary>
+        private static GameObject CopyPart(Transform parent, Renderer source, float enlarge, string name)
+        {
+            var part = new GameObject(name);
+            part.transform.SetParent(parent, false);
+            part.AddComponent<MeshFilter>().sharedMesh = source.GetComponent<MeshFilter>().sharedMesh;
+            part.AddComponent<MeshRenderer>().sharedMaterials = source.sharedMaterials;
+            part.transform.localScale = source.transform.lossyScale * enlarge;
+            return part;
+        }
+
+        /// <summary>Same mesh, material, size and place as in the finished building (relative to the site frame).</summary>
+        private static void CopyAtRealPlace(Transform parent, Renderer source, SiteFrame frame, string name)
+        {
+            GameObject part = CopyPart(parent, source, 1f, name);
+            part.transform.localPosition = frame.ToLocal(source.transform.position);
+            part.transform.localRotation = Quaternion.Inverse(frame.Rotation) * source.transform.rotation;
+        }
+
+        /// <summary>Tops of the two bamboo posts stored in one mesh, in site space.</summary>
+        private static (Vector3, Vector3) GetPostTops(Renderer posts, SiteFrame frame)
+        {
+            Transform source = posts.transform;
+            Vector3[] vertices = posts.GetComponent<MeshFilter>().sharedMesh.vertices
+                .Select(vertex => frame.ToLocal(source.TransformPoint(vertex))).ToArray();
+            Vector3 mean = vertices.Aggregate(Vector3.zero, (sum, v) => sum + v) / vertices.Length;
+            Vector3 far = vertices.OrderByDescending(v => Flat(v - mean).sqrMagnitude).First();
+            Vector2 axis = Flat(far - mean).normalized;
+
+            Vector3 Top(bool positive)
+            {
+                Vector3[] cluster = vertices.Where(v => Vector2.Dot(Flat(v - mean), axis) >= 0f == positive).ToArray();
+                Vector3 center = cluster.Aggregate(Vector3.zero, (sum, v) => sum + v) / cluster.Length;
+                return new Vector3(center.x, cluster.Max(v => v.y), center.z);
+            }
+
+            return (Top(true), Top(false));
+        }
+
+        /// <summary>Turns a bamboo part so its long axis follows <paramref name="direction"/>; optional new length.</summary>
+        private static void AlignBamboo(GameObject part, Vector3 direction, float length)
+        {
+            Vector3 size = Vector3.Scale(part.GetComponent<MeshFilter>().sharedMesh.bounds.size, part.transform.localScale);
+            int axis = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
+            Vector3 axisVector = Vector3.zero;
+            axisVector[axis] = 1f;
+            direction.y = 0f;
+            part.transform.localRotation = Quaternion.FromToRotation(axisVector, direction.normalized);
+            if (length > 0f)
+            {
+                Vector3 scale = part.transform.localScale;
+                scale[axis] *= length / size[axis];
+                part.transform.localScale = scale;
+            }
+        }
+
+        private static void PlaceByBounds(GameObject part, Vector2 place, float bottom)
+        {
+            Bounds bounds = GetLocalBounds(part);
+            part.transform.localPosition += new Vector3(place.x - bounds.center.x, bottom - bounds.min.y, place.y - bounds.center.z);
+        }
+
+        private static void PlaceCenter(GameObject part, Vector3 center)
+        {
+            part.transform.localPosition += center - GetLocalBounds(part).center;
+        }
+
+        /// <summary>Logs every story prop's site-space bounds so overlaps can be checked in the batch log.</summary>
+        private static void LogLayout(Transform story)
+        {
+            foreach (Transform part in story)
+                Debug.Log($"Story part {story.name}/{part.name}: {GetLocalBounds(part.gameObject)}");
+        }
+
+        private static Transform NewGroup(Transform root, string name)
+        {
+            var group = new GameObject(name).transform;
+            group.SetParent(root, false);
+            return group;
+        }
+
+        /// <summary>Moves a part so its bounds centre is over <paramref name="place"/> (m) and its bottom sits on the plot.</summary>
+        private static void SitOnPlot(GameObject part, Vector2 place, float sink = 0f)
+        {
+            Bounds bounds = GetLocalBounds(part);
+            float top = PlotHeight * PropScale;
+            part.transform.localPosition += new Vector3(place.x - bounds.center.x, top - sink - bounds.min.y, place.y - bounds.center.z);
+        }
+
+        /// <summary>Bounds in site space (the generator builds every site root at the origin, unrotated, scale 1).</summary>
+        private static Bounds GetLocalBounds(GameObject part)
+        {
+            Renderer[] renderers = part.GetComponentsInChildren<Renderer>();
+            Bounds bounds = renderers[0].bounds;
+            foreach (Renderer renderer in renderers)
+                bounds.Encapsulate(renderer.bounds);
+
+            return bounds;
+        }
+
+        private static Vector2 Flat(Vector3 value) => new(value.x, value.z);
+
+
+        // ---------- Shared site ----------
+
+        private static void CreateSharedAssets()
+        {
+            EnsureFolder("Assets/Materials", "ConstructionSite");
+            EnsureFolder("Assets/3dModels", "ConstructionSite");
+
+            // Colours are taken from ColorPalette.png / ColorPalette2.png and the island's sand and wood tones.
+            _sand = CreateMaterial("PlotSand.mat", "#E3C58E");
+            _outline = CreateMaterial("PlotOutline.mat", "#8C5B34");
+            _timber = CreateMaterial("Timber.mat", "#9A6035");
+            _timberLight = CreateMaterial("TimberLight.mat", "#E2A866");
+            _barrierRed = CreateMaterial("BarrierRed.mat", "#DE4232");
+            _barrierWhite = CreateMaterial("BarrierWhite.mat", "#F5F0E6");
+            _coneOrange = CreateMaterial("SafetyOrange.mat", "#F7671D");
+            _coneMesh = CreateConeMesh();
+        }
+
+        /// <summary>
+        /// Builds the shared elements in plot units, bakes them to metres (props at <see cref="PropScale"/>) and lays
+        /// the plot out to <paramref name="plot"/> metres with the same re-layout the game uses.
+        /// </summary>
+        private static void BuildBase(Transform root, SiteOptions options, Vector2 plot)
+        {
+            var units = new GameObject("Plot units").transform;
+            units.SetParent(root, false);
+            units.localScale = Vector3.one * PropScale;
+            BuildBaseInPlotUnits(units, options);
+            foreach (Transform child in units.Cast<Transform>().ToArray())
+                child.SetParent(root, true);
+
+            UnityEngine.Object.DestroyImmediate(units.gameObject);
+            BuildStrips(root);
+            AddSignPost(root, new Vector3(options.Post.x, PlotHeight, options.Post.y) * PropScale);
+            Vector2 authored = PlotUnits * PropScale;
+            ConstructionSiteLayout.ApplyPlotSize(root, authored, plot);
+
+            ConstructionSiteLayout layout = root.gameObject.AddComponent<ConstructionSiteLayout>();
+            var serialized = new SerializedObject(layout);
+            serialized.FindProperty("PlotSize").vector2Value = plot;
+            serialized.FindProperty("FootprintFill").floatValue = options.Fill;
+            serialized.FindProperty("AlignToModelYaw").boolValue = options.AlignToModelYaw;
+            serialized.FindProperty("YawOffset").floatValue = options.YawOffset;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void BuildBaseInPlotUnits(Transform root, SiteOptions options)
+        {
+            const float top = PlotHeight;
+            float halfW = PlotUnits.x * 0.5f;
+            float halfD = PlotUnits.y * 0.5f;
+
+            // Sandy plot with a dashed outline.
+            GameObject plot = AddBox(root, "Plot", new Vector3(0f, top * 0.5f, 0f), new Vector3(PlotUnits.x, top, PlotUnits.y), _sand);
+            ConstructionSiteStretch.Set(plot, ConstructionSiteStretch.StretchMode.BothAxes);
+            AddDashedOutline(root, top);
+
+            // Red-white barrier along the back and one side (left by default), so it never hides the plot from the
+            // camera; the cones stand on diagonal corners in front of the barrier tape.
+            float sideX = options.BarrierOnRight ? halfW - BarrierInset : -halfW + BarrierInset;
+            float barrierZ = halfD - BarrierInset;
+            AddBarrier(root, options.BarrierOnRight ? "Right" : "Left",
+                new Vector3(sideX, top, -halfD + BarrierInset), new Vector3(sideX, top, barrierZ));
+            AddBarrier(root, "Back", new Vector3(-halfW + BarrierInset, top, barrierZ), new Vector3(halfW - BarrierInset, top, barrierZ));
+            AddCone(root, "Cone front left", new Vector3(options.ConeFront.x, top, options.ConeFront.y));
+            AddCone(root, "Cone back right", new Vector3(options.ConeBack.x, top, options.ConeBack.y));
+
+            AddPlankStack(root, new Vector3(options.Planks.x, top, options.Planks.y));
+        }
+
+        private static void EnsureFolder(string parent, string name)
+        {
+            if (!AssetDatabase.IsValidFolder($"{parent}/{name}"))
+                AssetDatabase.CreateFolder(parent, name);
+        }
+
+        private static Material CreateMaterial(string fileName, string htmlColor)
+        {
+            string path = $"{MaterialFolder}/{fileName}";
+            Material material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (material == null)
+            {
+                Shader shader = Shader.Find("Universal Render Pipeline/Lit")
+                    ?? throw new InvalidOperationException("URP/Lit shader not found for construction-site materials.");
+                material = new Material(shader) { name = Path.GetFileNameWithoutExtension(fileName) };
+                AssetDatabase.CreateAsset(material, path);
+            }
+
+            if (!ColorUtility.TryParseHtmlString(htmlColor, out Color color))
+                throw new InvalidOperationException($"Invalid palette color {htmlColor}.");
+
+            material.SetColor("_BaseColor", color);
+            material.SetFloat("_Smoothness", 0.1f);
+            material.SetFloat("_Metallic", 0f);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        /// <summary>A segmented line in plot units; built in metres after the plot-unit bake (see <see cref="BuildStrips"/>).</summary>
+        private readonly struct StripSpec
+        {
+            public readonly string Name, SegmentName;
+            public readonly Vector3 From, To;
+            public readonly float Segment, Gap;
+            public readonly Vector2 CrossSection;
+            public readonly Material[] Materials;
+
+            public StripSpec(string name, string segmentName, Vector3 from, Vector3 to, float segment, float gap,
+                Vector2 crossSection, Material[] materials)
+            {
+                Name = name;
+                SegmentName = segmentName;
+                From = from;
+                To = to;
+                Segment = segment;
+                Gap = gap;
+                CrossSection = crossSection;
+                Materials = materials;
+            }
+        }
+
+        private static readonly List<StripSpec> PendingStrips = new();
+
+        /// <summary>Tape and outline: fixed segment length in metres, so they are not scaled by the plot-unit bake.</summary>
+        private static void BuildStrips(Transform root)
+        {
+            Mesh cube = GetCubeMesh();
+            foreach (StripSpec spec in PendingStrips)
+            {
+                var line = new GameObject(spec.Name);
+                line.transform.SetParent(root, false);
+                line.AddComponent<ConstructionSiteStrip>().Configure(spec.From * PropScale, spec.To * PropScale,
+                    spec.Segment, spec.Gap, spec.CrossSection * PropScale, cube, spec.Materials, spec.SegmentName);
+            }
+
+            PendingStrips.Clear();
+        }
+
+        private static Mesh _cubeMesh;
+
+        private static Mesh GetCubeMesh()
+        {
+            if (_cubeMesh == null)
+                _cubeMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
+
+            return _cubeMesh;
+        }
+
+        private static void AddDashedOutline(Transform root, float top)
+        {
+            const float inset = 0.12f;
+            float halfW = PlotUnits.x * 0.5f - inset;
+            float halfD = PlotUnits.y * 0.5f - inset;
+            float y = top + 0.006f;
+
+            AddDashes("Outline front", new Vector3(-halfW, y, -halfD), new Vector3(halfW, y, -halfD));
+            AddDashes("Outline back", new Vector3(-halfW, y, halfD), new Vector3(halfW, y, halfD));
+            AddDashes("Outline left", new Vector3(-halfW, y, -halfD), new Vector3(-halfW, y, halfD));
+            AddDashes("Outline right", new Vector3(halfW, y, -halfD), new Vector3(halfW, y, halfD));
+        }
+
+        private static void AddDashes(string name, Vector3 from, Vector3 to)
+        {
+            // Plot units: 0.012 high, 0.05 wide (0.014 x 0.058 m).
+            PendingStrips.Add(new StripSpec(name, "Outline dash", from, to, DashLength, DashGap,
+                new Vector2(0.012f, 0.05f), new[] { _outline }));
+        }
+
+        private static void AddBarrier(Transform root, string name, Vector3 from, Vector3 to)
+        {
+            const float postHeight = 0.5f;
+            const float railY = 0.36f;
+
+            // Plot units: tape 0.1 high, 0.05 thick (0.115 x 0.058 m); red and white segments of TapeSegment metres.
+            Vector3 rail = Vector3.up * railY;
+            PendingStrips.Add(new StripSpec($"{name} barrier tape", $"{name} barrier stripe", from + rail, to + rail,
+                TapeSegment, 0f, new Vector2(0.1f, 0.05f), new[] { _barrierRed, _barrierWhite }));
+
+            foreach (Vector3 end in new[] { from, to })
+                AddBox(root, $"{name} barrier post", end + Vector3.up * (postHeight * 0.5f),
+                    new Vector3(0.09f, postHeight, 0.09f), _timber);
+        }
+
+        private static void AddCone(Transform root, string name, Vector3 basePosition)
+        {
+            AddBox(root, $"{name} base", basePosition + Vector3.up * 0.02f, new Vector3(0.34f, 0.04f, 0.34f), _coneOrange);
+            GameObject cone = new(name);
+            cone.transform.SetParent(root, false);
+            cone.transform.localPosition = basePosition + Vector3.up * 0.04f;
+            cone.AddComponent<MeshFilter>().sharedMesh = _coneMesh;
+            cone.AddComponent<MeshRenderer>().sharedMaterials = new[] { _coneOrange, _barrierWhite };
+        }
+
+        private static void AddPlankStack(Transform root, Vector3 basePosition)
+        {
+            const float length = 1.15f;
+            const float plankWidth = 0.19f;
+            const float plankHeight = 0.07f;
+            Transform stack = NewGroup(root, "Plank stack");
+            stack.localPosition = basePosition;
+            int[] layers = { 3, 2, 1 };
+            for (int layer = 0; layer < layers.Length; layer++)
+            {
+                int count = layers[layer];
+                for (int i = 0; i < count; i++)
+                {
+                    float z = (i - (count - 1) * 0.5f) * (plankWidth + 0.02f);
+                    float x = (layer % 2 == 0 ? 0f : 0.06f) - 0.03f * i;
+                    Vector3 position = new(x, plankHeight * (layer + 0.5f), z);
+                    Material material = (layer + i) % 2 == 0 ? _timberLight : _timber;
+                    AddBox(stack, "Plank", position, new Vector3(length - 0.08f * layer, plankHeight, plankWidth), material);
+                }
+            }
+        }
+
+        /// <summary>Sign post in metres (<see cref="SignPostHeight"/>, no cap: owner's edit); base on the plot top.</summary>
+        private static void AddSignPost(Transform root, Vector3 basePosition)
+        {
+            // The in-game lock label (LockMarker, "Po vlne N") is placed on top of this post at runtime, so the post
+            // carries the lock sign from the reference; it is tall enough for the label to stay above the plot.
+            const float width = 0.1f * PropScale;
+            AddBox(root, "Sign post", basePosition + Vector3.up * (SignPostHeight * 0.5f), new Vector3(width, SignPostHeight, width), _timber);
+
+            var anchor = new GameObject(ConstructionSiteLayout.MarkerAnchorName).transform;
+            anchor.SetParent(root, false);
+            anchor.localPosition = basePosition + Vector3.up * SignPostHeight; // the label sits on the post top
+        }
+
+        private static Mesh CreateConeMesh()
+        {
+            // Eight-sided flat-shaded cone: orange body (submesh 0) with a white reflective band (submesh 1).
+            const int sides = 8;
+            const float height = 0.5f;
+            const float baseRadius = 0.15f;
+            const float topRadius = 0.035f;
+            (float from, float to, int submesh)[] bands = { (0f, 0.17f, 0), (0.17f, 0.29f, 1), (0.29f, height, 0) };
+
+            var vertices = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var triangles = new[] { new List<int>(), new List<int>() };
+
+            float Radius(float y) => Mathf.Lerp(baseRadius, topRadius, y / height);
+            Vector3 Point(float angle, float y) => new(Mathf.Cos(angle) * Radius(y), y, Mathf.Sin(angle) * Radius(y));
+
+            foreach ((float from, float to, int submesh) in bands)
+            {
+                for (int i = 0; i < sides; i++)
+                {
+                    float a0 = Mathf.PI * 2f * i / sides;
+                    float a1 = Mathf.PI * 2f * (i + 1) / sides;
+                    Vector3 outward = new(Mathf.Cos((a0 + a1) * 0.5f), 0f, Mathf.Sin((a0 + a1) * 0.5f));
+                    AddQuad(vertices, normals, triangles[submesh],
+                        Point(a0, from), Point(a1, from), Point(a1, to), Point(a0, to), outward);
+                }
+            }
+
+            for (int i = 0; i < sides; i++)
+            {
+                float a0 = Mathf.PI * 2f * i / sides;
+                float a1 = Mathf.PI * 2f * (i + 1) / sides;
+                AddTriangle(vertices, normals, triangles[0], new Vector3(0f, height, 0f), Point(a0, height), Point(a1, height), Vector3.up);
+            }
+
+            Mesh mesh = AssetDatabase.LoadAssetAtPath<Mesh>(ConeMeshPath);
+            if (mesh == null)
+            {
+                mesh = new Mesh { name = "TrafficCone" };
+                AssetDatabase.CreateAsset(mesh, ConeMeshPath);
+            }
+
+            mesh.Clear();
+            mesh.SetVertices(vertices);
+            mesh.SetNormals(normals);
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(triangles[0], 0);
+            mesh.SetTriangles(triangles[1], 1);
+            mesh.RecalculateBounds();
+            EditorUtility.SetDirty(mesh);
+            return mesh;
+        }
+
+        private static void AddQuad(List<Vector3> vertices, List<Vector3> normals, List<int> triangles,
+            Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 outward)
+        {
+            AddTriangle(vertices, normals, triangles, a, b, c, outward);
+            AddTriangle(vertices, normals, triangles, a, c, d, outward);
+        }
+
+        private static void AddTriangle(List<Vector3> vertices, List<Vector3> normals, List<int> triangles,
+            Vector3 a, Vector3 b, Vector3 c, Vector3 outward)
+        {
+            Vector3 normal = Vector3.Cross(b - a, c - a).normalized;
+            if (Vector3.Dot(normal, outward) < 0f)
+            {
+                (b, c) = (c, b);
+                normal = -normal;
+            }
+
+            int start = vertices.Count;
+            vertices.Add(a);
+            vertices.Add(b);
+            vertices.Add(c);
+            normals.Add(normal);
+            normals.Add(normal);
+            normals.Add(normal);
+            triangles.Add(start);
+            triangles.Add(start + 1);
+            triangles.Add(start + 2);
+        }
+
+        private static GameObject AddBox(Transform parent, string name, Vector3 position, Vector3 size, Material material)
+        {
+            GameObject part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            part.name = name;
+            part.transform.SetParent(parent, false);
+            part.transform.localPosition = position;
+            part.transform.localScale = size;
+            part.GetComponent<Renderer>().sharedMaterial = material;
+            UnityEngine.Object.DestroyImmediate(part.GetComponent<Collider>());
+            return part;
+        }
+    }
+}

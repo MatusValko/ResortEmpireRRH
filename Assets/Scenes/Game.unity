@@ -11692,13 +11692,16 @@ MonoBehaviour:
   m_EditorClassIdentifier: ResortEmpire.Runtime::ResortEmpire.Buildings.BuildingUnlocksBehaviour
   Waves: {fileID: 2038617485}
   Workers: {fileID: 1100161868}
+  ConstructionSitePrefab: {fileID: 7439945467279392870, guid: 663d4dbb8ea24cbe9ec4a20f3f478c89, type: 3}
   Entries:
   - Building: {fileID: 231537543}
     FirstWave: 4
     LockMarker: {fileID: 925040972}
+    ConstructionSiteVariant: {fileID: 4451227897146542816, guid: 044bcfc7301d11748b10d760c2a4717d, type: 3}
   - Building: {fileID: 1368951722}
     FirstWave: 7
     LockMarker: {fileID: 1689253196}
+    ConstructionSiteVariant: {fileID: 5095306813714648808, guid: a8b004c525fd145438d4da7346fbd952, type: 3}
 --- !u!1 &1124616014
 GameObject:
   m_ObjectHideFlags: 0
