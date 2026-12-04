@@ -209,6 +209,7 @@ namespace ResortEmpire.Waves
         private Vector3[] _boardingPath;
         private int _returningGuests;
         private int _stagedGuests;
+        private int _directBoardingGuests;
         private int _boardingCapacity;
         private bool _boardingGroup;
         private int _boarded;
@@ -514,7 +515,7 @@ namespace ResortEmpire.Waves
                     yield return null;
 
                 yield return BoardGuests();
-                _boardingCapacity = PickBoardingCount(_stagedGuests + 1, MaxBoardingGuests);
+                _boardingCapacity = PickBoardingCount(Mathf.Min(_stagedGuests + 1, MaxBoardingGuests), MaxBoardingGuests);
                 _boardingGroup = false;
             }
 
@@ -603,11 +604,8 @@ namespace ResortEmpire.Waves
 
         private void AssignBoardingSpot()
         {
-            if (_boardingGroup || _beachQueue.Count == 0 || _stagedGuests >= _boardingCapacity)
-                return;
-
-            var entry = _beachQueue.First.Value;
-            if ((entry.Guest.transform.position - entry.Entrance).sqrMagnitude > 0.0001f)
+            if (_boardingGroup || HasCrowdedReturn() || AllGuestsServed() || _stagedGuests >= _boardingCapacity
+                || !TryGetGuestAtBeachEntrance(out CustomerWalk guest))
                 return;
 
             int index = UnityEngine.Random.Range(0, _boardingSpots.Length);
@@ -623,25 +621,54 @@ namespace ResortEmpire.Waves
             _boardingSpots[index] = spot;
             _occupiedBoardingSpots[index] = true;
             _stagedGuests++;
-            entry.Guest.WalkToBoardingSpot(_boardingPath, spot.Aisle, spot.Position,
-                () => _boardingGuests.Enqueue((entry.Guest, index, _wave.ElapsedSeconds)));
+            guest.WalkToBoardingSpot(_boardingPath, spot.Aisle, spot.Position,
+                () => _boardingGuests.Enqueue((guest, index, _wave.ElapsedSeconds)));
+        }
+
+
+        private bool TryGetGuestAtBeachEntrance(out CustomerWalk guest)
+        {
+            guest = null;
+            if (_beachQueue.First is not { } head)
+                return false;
+
+            var entry = head.Value;
+            guest = entry.Guest;
+            return (guest.transform.position - entry.Entrance).sqrMagnitude <= 0.0001f;
         }
 
 
         private bool CanBoardGroup()
         {
-            if (_wave.State != WaveState.WaveActive || _boardingGuests.Count != _stagedGuests
-                || !_boardingGuests.TryPeek(out var first))
+            if (_wave.State != WaveState.WaveActive)
                 return false;
 
-            bool fullBeach = _boardingGuests.Count >= _boardingCapacity;
-            bool guestsApproaching = _returningGuests > 0 || _beachQueue.Count > 0;
-            if (fullBeach && guestsApproaching)
+            if (HasCrowdedReturn() && _beachQueue.Count > 0)
                 return true;
 
-            bool allGuestsServed = _arrivals.ArrivalsComplete && Requests.Queues.TotalUnfinished == 0;
-            return _wave.ElapsedSeconds >= first.ReadyAt + BoardingWaitSeconds
-                && (fullBeach || (allGuestsServed && !guestsApproaching));
+            if (_boardingGuests.Count != _stagedGuests)
+                return false;
+
+            if (AllGuestsServed())
+                return _boardingGuests.Count > 0 || _beachQueue.Count > 0;
+
+            if (_boardingGuests.Count < _boardingCapacity || !_boardingGuests.TryPeek(out var first))
+                return false;
+
+            bool guestsApproaching = _returningGuests > 0 || _beachQueue.Count > 0;
+            return guestsApproaching || _wave.ElapsedSeconds >= first.ReadyAt + BoardingWaitSeconds;
+        }
+
+
+        private bool HasCrowdedReturn()
+        {
+            return _returningGuests + _beachQueue.Count > MaxBoardingGuests;
+        }
+
+
+        private bool AllGuestsServed()
+        {
+            return _arrivals.ArrivalsComplete && Requests.Queues.TotalUnfinished == 0;
         }
 
 
@@ -665,9 +692,11 @@ namespace ResortEmpire.Waves
 
         private IEnumerator BoardGuests()
         {
-            int minimum = Mathf.Clamp(_beachQueue.Count, 1, _boardingGuests.Count);
-            int count = PickBoardingCount(minimum, _boardingGuests.Count);
-            int afterGroup = _boarded + count;
+            int count = HasCrowdedReturn() && _beachQueue.Count > 0 ? 0 : _boardingGuests.Count;
+            if (count > 0 && !AllGuestsServed())
+                count = PickBoardingCount(Mathf.Clamp(_beachQueue.Count, 1, count), count);
+
+            int guestsStayingOnBeach = _stagedGuests - count;
             List<(CustomerWalk Guest, int Spot, float Distance)> group = new(count);
             for (int i = 0; i < count; i++)
             {
@@ -681,25 +710,75 @@ namespace ResortEmpire.Waves
             // Start the closest guests first so they merge onto the shared aisle in the same order.
             group.Sort((first, second) => first.Distance.CompareTo(second.Distance));
             double nextBoarding = _wave.ElapsedSeconds;
+            double nextDirectStart = nextBoarding;
+            int approachingRamp = count;
+            void OnRampEntry()
+            {
+                approachingRamp--;
+                nextDirectStart = _wave.ElapsedSeconds + BoardingInterval;
+            }
+
             foreach (var entry in group)
             {
                 while (_wave.State != WaveState.WaveActive || _wave.ElapsedSeconds < nextBoarding)
                     yield return null;
 
-                StartCoroutine(BoardGuest(entry.Guest, entry.Spot));
+                StartCoroutine(BoardGuest(entry.Guest, entry.Spot, OnRampEntry));
                 nextBoarding = _wave.ElapsedSeconds + BoardingInterval;
             }
 
-            while (_wave.State != WaveState.WaveActive || _boarded < afterGroup)
+            int directCount = 0;
+            CustomerWalk previousDirectGuest = null;
+            while (true)
+            {
+                // Leave time for disembarking between groups while the ship is still unloading.
+                CustomerWalk guest = _beachQueue.First?.Value.Guest;
+                bool canJoin = (directCount < MaxBoardingGuests || _spawned == _arrivals.TotalPlanned)
+                    && guest != null;
+                if (_wave.State == WaveState.WaveActive)
+                {
+                    if (canJoin && approachingRamp == 0 && _wave.ElapsedSeconds >= nextDirectStart
+                        && HasDirectBoardingSpace(guest, previousDirectGuest))
+                    {
+                        _beachQueue.RemoveFirst();
+                        _directBoardingGuests++;
+                        directCount++;
+                        previousDirectGuest = guest;
+                        nextDirectStart = _wave.ElapsedSeconds + BoardingInterval;
+                        StartCoroutine(BoardGuest(guest, null, null));
+                    }
+                    else if (!canJoin && _stagedGuests == guestsStayingOnBeach && _directBoardingGuests == 0)
+                    {
+                        yield break;
+                    }
+                }
+
                 yield return null;
+            }
         }
 
 
-        private IEnumerator BoardGuest(CustomerWalk guest, int spot)
+        private static bool HasDirectBoardingSpace(CustomerWalk guest, CustomerWalk previous)
         {
-            yield return guest.WalkAboard(_boardingSpots[spot].Aisle, _boardingPath, Shore.position, ShipExit.position);
-            _occupiedBoardingSpots[spot] = false;
-            _stagedGuests--;
+            return previous == null || !previous.IsAshore
+                || (previous.transform.position - guest.transform.position).sqrMagnitude >= BeachQueueSpacing * BeachQueueSpacing;
+        }
+
+
+        private IEnumerator BoardGuest(CustomerWalk guest, int? spot, Action onRampEntry)
+        {
+            Vector3? aisle = spot.HasValue ? _boardingSpots[spot.Value].Aisle : null;
+            yield return guest.WalkAboard(aisle, _boardingPath, Shore.position, ShipExit.position, onRampEntry);
+            if (spot.HasValue)
+            {
+                _occupiedBoardingSpots[spot.Value] = false;
+                _stagedGuests--;
+            }
+            else
+            {
+                _directBoardingGuests--;
+            }
+
             _boarded++;
             guest.gameObject.SetActive(false);
         }
@@ -810,6 +889,7 @@ namespace ResortEmpire.Waves
             Array.Clear(_occupiedBoardingSpots, 0, _occupiedBoardingSpots.Length);
             _returningGuests = 0;
             _stagedGuests = 0;
+            _directBoardingGuests = 0;
             _boardingGroup = false;
             _boarded = 0;
             _spawned = 0;

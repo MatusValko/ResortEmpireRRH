@@ -147,6 +147,27 @@ namespace ResortEmpire.Tests
         }
 
 
+        [Test]
+        public void BoardingBatchCanUseAnyWaitingAreaSize()
+        {
+            var pick = typeof(CustomerArrivalBehaviour).GetMethod("PickBoardingCount", BindingFlags.Static | BindingFlags.NonPublic);
+            var randomState = UnityEngine.Random.state;
+            try
+            {
+                UnityEngine.Random.InitState(120);
+                var sizes = new HashSet<int>();
+                for (int i = 0; i < 128; i++)
+                    sizes.Add((int)pick.Invoke(null, new object[] { 1, 4 }));
+
+                Assert.That(sizes, Is.EquivalentTo(new[] { 1, 2, 3, 4 }));
+            }
+            finally
+            {
+                UnityEngine.Random.state = randomState;
+            }
+        }
+
+
         [UnityTest]
         public IEnumerator LateWavesWaitForAllGuestsAndForTheShipToReachBoatExit()
         {
@@ -193,10 +214,11 @@ namespace ResortEmpire.Tests
                 var dock = (Transform)typeof(CustomerArrivalBehaviour).GetField("Dock", PrivateInstance).GetValue(arrivals);
                 var shipSpeed = (float)typeof(CustomerArrivalBehaviour).GetField("ShipSpeed", PrivateInstance).GetValue(arrivals);
                 var staged = typeof(CustomerArrivalBehaviour).GetField("_stagedGuests", PrivateInstance);
+                var direct = typeof(CustomerArrivalBehaviour).GetField("_directBoardingGuests", PrivateInstance);
                 var returning = typeof(CustomerArrivalBehaviour).GetField("_returningGuests", PrivateInstance);
-                var beachQueue = (ICollection)typeof(CustomerArrivalBehaviour).GetField("_beachQueue", PrivateInstance).GetValue(arrivals);
+                var beachQueue = (LinkedList<(CustomerWalk Guest, Vector3 Entrance)>)
+                    typeof(CustomerArrivalBehaviour).GetField("_beachQueue", PrivateInstance).GetValue(arrivals);
                 var capacity = typeof(CustomerArrivalBehaviour).GetField("_boardingCapacity", PrivateInstance);
-                var boardingGroup = typeof(CustomerArrivalBehaviour).GetField("_boardingGroup", PrivateInstance);
                 var boarded = typeof(CustomerArrivalBehaviour).GetField("_boarded", PrivateInstance);
                 var customers = typeof(CustomerArrivalBehaviour).GetField("_customers", PrivateInstance);
                 var beachGuests = (Queue<(CustomerWalk Guest, int Spot, double ReadyAt)>)
@@ -222,8 +244,9 @@ namespace ResortEmpire.Tests
                 }
 
                 HashSet<int> boardingCapacities = new();
-                HashSet<int> groupSizes = new();
                 HashSet<Vector3> visitedSpots = new();
+                bool sawDirectDuringService = false;
+                bool sawCrowdedGuestSkipEntrance = false;
                 for (int wave = WaveCatalog.RequiredWaveCount - 1; wave <= WaveCatalog.RequiredWaveCount; wave++)
                 {
                     Assert.That(controller.CurrentWaveNumber, Is.EqualTo(wave));
@@ -233,13 +256,14 @@ namespace ResortEmpire.Tests
                     Assert.That(controller.TrySetSpeed(speed), Is.True);
                     long total = controller.CurrentWave.TotalRequestCount;
                     camera.aspect = wave == WaveCatalog.RequiredWaveCount ? 4f / 3f : 16f / 9f;
-                    bool sawGuestWander = false;
                     bool sawBoardingDuringService = false;
+                    bool sawDirectAfterService = false;
                     bool sawAllServedAtDock = false;
                     bool pausedOnStairs = false;
                     bool pausedDuringDeparture = false;
                     bool sawAllBoarded = false;
-                    int boardedBeforeGroup = -1;
+                    (CustomerWalk Guest, Vector3 Entrance)? previousCrowdedHead = null;
+                    int previousDirectCount = 0;
 
                     for (int frame = 0; frame < 18000 && controller.State != WaveState.WaveComplete; frame++)
                     {
@@ -265,11 +289,25 @@ namespace ResortEmpire.Tests
                         bool atDock = (ship.position - dock.position).sqrMagnitude < 0.0001f;
                         int boardedCount = (int)boarded.GetValue(arrivals);
                         int stagedCount = (int)staged.GetValue(arrivals);
+                        int directCount = (int)direct.GetValue(arrivals);
+                        int returningCount = (int)returning.GetValue(arrivals);
                         int boardingCapacity = (int)capacity.GetValue(arrivals);
                         Assert.That(boardingCapacity, Is.InRange(1, 4));
                         Assert.That(stagedCount, Is.LessThanOrEqualTo(boardingCapacity));
-                        Assert.That((long)boardedCount + stagedCount + beachQueue.Count + (int)returning.GetValue(arrivals),
+                        Assert.That((long)boardedCount + stagedCount + directCount + beachQueue.Count + returningCount,
                             Is.EqualTo(requests.Queues.TotalCompleted), "Every served guest should immediately join the return flow.");
+                        var head = beachQueue.First?.Value;
+                        if (directCount > previousDirectCount && previousCrowdedHead is { } previous
+                            && head?.Guest != previous.Guest && (previous.Guest.transform.position - previous.Entrance).sqrMagnitude > 0.01f)
+                            sawCrowdedGuestSkipEntrance = true;
+
+                        previousCrowdedHead = returningCount + beachQueue.Count > 4 ? head : null;
+                        previousDirectCount = directCount;
+                        if (directCount > 0)
+                        {
+                            sawDirectAfterService |= requests.Queues.TotalCompleted == total;
+                            sawDirectDuringService |= requests.Queues.TotalCompleted < total;
+                        }
                         boardingCapacities.Add(boardingCapacity);
                         foreach (var guest in beachGuests)
                         {
@@ -277,19 +315,6 @@ namespace ResortEmpire.Tests
                             if (visitedSpots.Add(position))
                                 CheckGround(position);
                         }
-
-                        if ((bool)boardingGroup.GetValue(arrivals))
-                        {
-                            if (boardedBeforeGroup < 0)
-                                boardedBeforeGroup = boardedCount;
-                        }
-                        else if (boardedBeforeGroup >= 0)
-                        {
-                            groupSizes.Add(boardedCount - boardedBeforeGroup);
-                            boardedBeforeGroup = -1;
-                        }
-                        if (!sawGuestWander && beachGuests.TryPeek(out var first))
-                            sawGuestWander = (first.Guest.transform.position - boardingSpots[first.Spot].Position).sqrMagnitude > 0.0004f;
 
                         if (atDock && boardedCount > 0 && requests.Queues.TotalCompleted < total)
                             sawBoardingDuringService = true;
@@ -349,8 +374,8 @@ namespace ResortEmpire.Tests
 
                     Assert.That(controller.State, Is.EqualTo(WaveState.WaveComplete),
                         $"Wave {wave}: served {requests.Queues.TotalCompleted}, staged {staged.GetValue(arrivals)}, boarded {boarded.GetValue(arrivals)} of {total}.");
-                    Assert.That(sawGuestWander, Is.True, "Guests should wander on the beach before boarding.");
                     Assert.That(sawBoardingDuringService, Is.True, "At least one group should board while others are still being served.");
+                    Assert.That(sawDirectAfterService, Is.True, "Guests returning at the end should skip the beach waiting area.");
                     Assert.That(pausedOnStairs, Is.True, "A served bungalow guest must walk back out.");
                     Assert.That(sawAllServedAtDock && sawAllBoarded && pausedDuringDeparture, Is.True,
                         $"Wave {wave}: served at dock {sawAllServedAtDock}, boarded {sawAllBoarded}, paused {pausedDuringDeparture}.");
@@ -373,7 +398,8 @@ namespace ResortEmpire.Tests
                     BuildingGuestSeats.GuestPose.Floatie,
                 }));
                 Assert.That(boardingCapacities.Count, Is.GreaterThan(1));
-                Assert.That(groupSizes, Is.SupersetOf(new[] { 1, 2, 3 }));
+                Assert.That(sawDirectDuringService, Is.True, "Arriving guests should be able to join an active boarding group directly.");
+                Assert.That(sawCrowdedGuestSkipEntrance, Is.True, "A crowded return should send guests to the boat before they stop at the beach entrance.");
                 Assert.That(visitedSpots.Count, Is.GreaterThan(boardingSpots.Length));
             }
             finally

@@ -22,6 +22,8 @@ namespace ResortEmpire.Waves
 
         private static readonly int ServicePose = UnityEngine.Animator.StringToHash("ServicePose");
 
+        private const float DirectBoardingSpeed = 1.25f;
+
         private IWaveContext _wave;
 
         private Transform[] _path;
@@ -322,15 +324,20 @@ namespace ResortEmpire.Waves
         }
 
 
-        internal IEnumerator WalkAboard(Vector3 aisle, Vector3[] access, Vector3 shore, Vector3 deck)
+        internal IEnumerator WalkAboard(Vector3? aisle, Vector3[] access, Vector3 shore, Vector3 deck, Action onRampEntry)
         {
-            StopCoroutine(_boardingWait);
-            _boardingWait = null;
             SetWalking(true);
-            yield return MoveTo(aisle);
-            for (int i = access.Length - 1; i >= 0; i--)
-                yield return MoveTo(access[i]);
+            if (aisle.HasValue)
+            {
+                StopCoroutine(_boardingWait);
+                _boardingWait = null;
+                yield return MoveTo(aisle.Value);
+                for (int i = access.Length - 1; i > 0; i--)
+                    yield return MoveTo(access[i]);
+            }
 
+            yield return MoveTo(access[0], aisle.HasValue ? 1f : DirectBoardingSpeed);
+            onRampEntry?.Invoke();
             yield return MoveTo(shore);
             yield return MoveTo(deck);
             IsAshore = false;
