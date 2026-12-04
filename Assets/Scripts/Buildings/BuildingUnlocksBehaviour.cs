@@ -9,6 +9,9 @@ namespace ResortEmpire.Buildings
     [DefaultExecutionOrder(100)] // WorkersManager must initialize before a test wave can open buildings.
     public sealed class BuildingUnlocksBehaviour : MonoBehaviour
     {
+        // The lock label sits on the construction site's sign post (its centre is about this high above the post top).
+        private const float MarkerHeightAbovePost = 0.45f;
+
         [Serializable]
         private sealed class UnlockEntry
         {
@@ -17,6 +20,9 @@ namespace ResortEmpire.Buildings
             [SerializeField, Min(2)] private int FirstWave;
 
             [SerializeField] private GameObject LockMarker;
+
+            [Tooltip("Optional construction site of this building; empty = the shared construction site.")]
+            [SerializeField] private GameObject ConstructionSiteVariant;
 
             public bool IsConfigured => Building != null && Building.Building != null
                 && FirstWave >= 2 && FirstWave <= WaveCatalog.RequiredWaveCount && LockMarker != null;
@@ -31,14 +37,18 @@ namespace ResortEmpire.Buildings
             }
 
 
-            public bool Refresh(int waveNumber, WorkersManagers workers, LockedBuildingVisuals visuals)
+            public bool Refresh(int waveNumber, WorkersManagers workers, BuildingConstructionSiteVisuals visuals)
             {
                 if (waveNumber >= FirstWave && !Building.Building.IsUnlocked)
                     workers.TryOpenWithWorker(Building);
 
                 bool locked = !Building.Building.IsUnlocked;
                 LockMarker.SetActive(locked);
-                visuals.SetLocked(Building.FindModel(), locked);
+                Transform model = Building.FindModel();
+                visuals.SetLocked(model, Building.transform, locked, ConstructionSiteVariant);
+                if (locked && visuals.TryGetMarkerAnchor(model, out Vector3 anchor))
+                    LockMarker.transform.position = anchor + Vector3.up * MarkerHeightAbovePost;
+
                 return locked;
             }
         }
@@ -48,12 +58,14 @@ namespace ResortEmpire.Buildings
 
         [SerializeField] private WorkersManagers Workers;
 
+        [SerializeField] private GameObject ConstructionSitePrefab;
+
         [SerializeField] private UnlockEntry[] Entries = Array.Empty<UnlockEntry>();
 
 
         private WaveController _wave;
 
-        private LockedBuildingVisuals _visuals;
+        private BuildingConstructionSiteVisuals _visuals;
 
 
         private void Start()
@@ -66,6 +78,10 @@ namespace ResortEmpire.Buildings
 
                 return;
             }
+
+            // A missing site prefab is cosmetic only: unlocking keeps working and locked buildings stay visible.
+            if (!BuildingConstructionSiteVisuals.IsUsablePrefab(ConstructionSitePrefab))
+                Debug.LogWarning($"{nameof(BuildingUnlocksBehaviour)} on '{name}': Construction-site prefab is missing or invalid; locked buildings are shown without a site.", this);
 
             _wave = Waves.Controller;
             BuildingUpgradeEffect preset = FindFirstObjectByType<BuildingUpgradeEffect>();
@@ -105,7 +121,7 @@ namespace ResortEmpire.Buildings
 
         private void Refresh()
         {
-            _visuals ??= new LockedBuildingVisuals();
+            _visuals ??= new BuildingConstructionSiteVisuals(ConstructionSitePrefab);
             bool anyLocked = false;
             foreach (UnlockEntry entry in Entries)
                 anyLocked |= entry.Refresh(_wave.CurrentWaveNumber, Workers, _visuals);
