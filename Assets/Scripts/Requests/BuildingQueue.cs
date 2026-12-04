@@ -146,6 +146,12 @@ namespace ResortEmpire.Requests
         }
 
 
+        internal BuildingGuestSeats.Seat ReserveGuestSeat()
+        {
+            return _building.GuestSeats?.ReserveFreeSeat();
+        }
+
+
         internal void EnqueueExit(CustomerWalk customer)
         {
             _leaving.Enqueue(customer);

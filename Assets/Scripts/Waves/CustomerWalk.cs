@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 
+using ResortEmpire.Buildings;
 using ResortEmpire.Requests;
 using UnityEngine;
 
@@ -19,6 +20,8 @@ namespace ResortEmpire.Waves
         private static readonly int Idle = UnityEngine.Animator.StringToHash("Idle");
         private static readonly int Walk = UnityEngine.Animator.StringToHash("Walk");
 
+        private static readonly int ServicePose = UnityEngine.Animator.StringToHash("ServicePose");
+
         private IWaveContext _wave;
 
         private Transform[] _path;
@@ -32,6 +35,13 @@ namespace ResortEmpire.Waves
         private Transform _queueSlot;
 
         private Transform _servicePoint;
+
+        private BuildingGuestSeats.Seat _guestSeat;
+
+        private int _guestSeatWaypointsReached;
+
+        private bool _seated;
+
         private Coroutine _boardingWait;
 
 
@@ -54,6 +64,12 @@ namespace ResortEmpire.Waves
         {
             if (_wave != null && Animator != null && Animator.isActiveAndEnabled)
                 Animator.speed = _wave.SimulationSpeed;
+        }
+
+
+        private void OnDisable()
+        {
+            ReleaseGuestSeat();
         }
 
 
@@ -162,8 +178,43 @@ namespace ResortEmpire.Waves
 
             IsAtBuilding = true;
             IsOnQueueLane = false;
-            Animator.gameObject.SetActive(false);
             _queue.ReleaseEntrance(this);
+            _guestSeat = _queue.ReserveGuestSeat();
+            if (_guestSeat == null)
+            {
+                Animator.gameObject.SetActive(false);
+                yield break;
+            }
+
+            BuildingGuestSeats.Seat seat = _guestSeat;
+            foreach (Transform waypoint in seat.Path)
+            {
+                yield return MoveTo(waypoint.position, stopOnReturn: true);
+                if (IsReturning)
+                    yield break;
+
+                _guestSeatWaypointsReached++;
+            }
+
+            yield return MoveTo(seat.Approach.position, stopOnReturn: true);
+            while (!IsReturning && _wave.State == WaveState.WavePaused)
+                yield return null;
+
+            if (IsReturning)
+                yield break;
+
+            Transform pose = seat.Pose;
+            transform.SetPositionAndRotation(pose.position, pose.rotation);
+            SetWalking(false);
+            Animator.SetInteger(ServicePose, (int)seat.Type);
+            _seated = true;
+        }
+
+
+        private void ReleaseGuestSeat()
+        {
+            _guestSeat?.Release();
+            _guestSeat = null;
         }
 
 
@@ -171,14 +222,34 @@ namespace ResortEmpire.Waves
             Func<CustomerWalk, Vector3?, IEnumerator> waitForBoardingSpot)
         {
             IsReturning = true;
-            _queue.EnqueueExit(this);
-            StartCoroutine(FollowReturn(queueBypass, returnPath, beachEntrance, waitForBoardingSpot));
+            if (_seated)
+            {
+                Transform approach = _guestSeat.Approach;
+                transform.SetPositionAndRotation(approach.position, approach.rotation);
+                Animator.SetInteger(ServicePose, (int)BuildingGuestSeats.GuestPose.Standing);
+                _seated = false;
+            }
+
+            BuildingGuestSeats.Seat seat = _guestSeat;
+            ReleaseGuestSeat();
+            StartCoroutine(FollowReturn(queueBypass, returnPath, beachEntrance, waitForBoardingSpot, seat));
         }
 
 
         private IEnumerator FollowReturn(Vector3[] queueBypass, Vector3[] returnPath, Vector3? beachEntrance,
-            Func<CustomerWalk, Vector3?, IEnumerator> waitForBoardingSpot)
+            Func<CustomerWalk, Vector3?, IEnumerator> waitForBoardingSpot, BuildingGuestSeats.Seat seat)
         {
+            if (seat != null)
+            {
+                SetWalking(true);
+                for (int i = _guestSeatWaypointsReached - 1; i >= 0; i--)
+                    yield return MoveTo(seat.Path[i].position);
+
+                yield return MoveTo(_servicePoint.position);
+                SetWalking(false);
+            }
+
+            _queue.EnqueueExit(this);
             while (_wave.State == WaveState.WavePaused || !_queue.TryEnterExit(this))
                 yield return null;
 
@@ -321,10 +392,13 @@ namespace ResortEmpire.Waves
         }
 
 
-        private IEnumerator MoveTo(Vector3 destination, float speedMultiplier = 1f)
+        private IEnumerator MoveTo(Vector3 destination, float speedMultiplier = 1f, bool stopOnReturn = false)
         {
             while ((destination - transform.position).sqrMagnitude > 0.0001f)
             {
+                if (stopOnReturn && IsReturning)
+                    yield break;
+
                 bool paused = _wave.State == WaveState.WavePaused;
                 if (!paused)
                     StepTowards(destination, speedMultiplier);
@@ -332,7 +406,8 @@ namespace ResortEmpire.Waves
                 yield return null;
             }
 
-            transform.position = destination;
+            if (!stopOnReturn || !IsReturning)
+                transform.position = destination;
         }
 
 

@@ -204,6 +204,12 @@ namespace ResortEmpire.Tests
                 var boardingSpots = ((Vector3 Aisle, Vector3 Position)[])
                     typeof(CustomerArrivalBehaviour).GetField("_boardingSpots", PrivateInstance).GetValue(arrivals);
                 CheckBoardingSpots(boardingSpots);
+                CheckGuestSeatAvailability();
+                var servingGuests = (IDictionary)typeof(CustomerArrivalBehaviour).GetField("_servingGuests", PrivateInstance).GetValue(arrivals);
+                var isSeated = typeof(CustomerWalk).GetField("_seated", PrivateInstance);
+                var guestSeat = typeof(CustomerWalk).GetField("_guestSeat", PrivateInstance);
+                var guestPose = typeof(BuildingGuestSeats.Seat).GetProperty("Type", PrivateInstance);
+                var seatedPoses = new HashSet<BuildingGuestSeats.GuestPose>();
                 var isReturning = typeof(CustomerWalk).GetProperty("IsReturning", PrivateInstance);
                 var isAtBuilding = typeof(CustomerWalk).GetProperty("IsAtBuilding", PrivateInstance);
                 var requestId = typeof(CustomerWalk).GetProperty("RequestId", PrivateInstance);
@@ -237,6 +243,25 @@ namespace ResortEmpire.Tests
 
                     for (int frame = 0; frame < 18000 && controller.State != WaveState.WaveComplete; frame++)
                     {
+                        if (seatedPoses.Count < 3)
+                        {
+                            foreach (CustomerWalk guest in servingGuests.Values)
+                            {
+                                if (!(bool)isSeated.GetValue(guest))
+                                    continue;
+
+                                var seat = (BuildingGuestSeats.Seat)guestSeat.GetValue(guest);
+                                var pose = (BuildingGuestSeats.GuestPose)guestPose.GetValue(seat);
+                                Assert.That(guest.transform.parent, Is.SameAs(customers.GetValue(arrivals)),
+                                    "Seating must preserve the customer's original parent.");
+                                Assert.That(Vector3.Distance(guest.transform.lossyScale, Vector3.one), Is.LessThan(0.0001f));
+                                var animator = guest.GetComponentInChildren<Animator>();
+                                Assert.That(animator.GetInteger("ServicePose"), Is.EqualTo((int)pose));
+                                if (animator.GetCurrentAnimatorStateInfo(0).IsName(pose.ToString()))
+                                    seatedPoses.Add(pose);
+                            }
+                        }
+
                         bool atDock = (ship.position - dock.position).sqrMagnitude < 0.0001f;
                         int boardedCount = (int)boarded.GetValue(arrivals);
                         int stagedCount = (int)staged.GetValue(arrivals);
@@ -341,6 +366,12 @@ namespace ResortEmpire.Tests
                     Assert.That(controller.TryConfirmResult(), Is.True);
                 }
 
+                Assert.That(seatedPoses, Is.EquivalentTo(new[]
+                {
+                    BuildingGuestSeats.GuestPose.Table,
+                    BuildingGuestSeats.GuestPose.Lounger,
+                    BuildingGuestSeats.GuestPose.Floatie,
+                }));
                 Assert.That(boardingCapacities.Count, Is.GreaterThan(1));
                 Assert.That(groupSizes, Is.SupersetOf(new[] { 1, 2, 3 }));
                 Assert.That(visitedSpots.Count, Is.GreaterThan(boardingSpots.Length));
@@ -353,6 +384,49 @@ namespace ResortEmpire.Tests
             yield return new ExitPlayMode();
         }
 
+
+
+        private static void CheckGuestSeatAvailability()
+        {
+            var buildings = Object.FindObjectsByType<BuildingGuestSeats>(FindObjectsSortMode.None);
+            Assert.That(buildings, Has.Length.EqualTo(3));
+            var applyLevel = typeof(BuildingGuestSeats).GetMethod("ApplyLevel", PrivateInstance);
+            var reserve = typeof(BuildingGuestSeats).GetMethod("ReserveFreeSeat", PrivateInstance);
+            var release = typeof(BuildingGuestSeats.Seat).GetMethod("Release", PrivateInstance);
+            var catalogField = typeof(ServiceBuildingBehaviour).GetField("Catalog", PrivateInstance);
+            var randomState = UnityEngine.Random.state;
+            try
+            {
+                foreach (var building in buildings)
+                {
+                    var serviceBuilding = building.GetComponent<ServiceBuildingBehaviour>();
+                    var catalog = (BuildingCatalog)catalogField.GetValue(serviceBuilding);
+                    var definition = catalog.GetBuilding(building.GetComponent<ServiceDestination>().Service);
+                    for (int level = 1; level <= definition.MaxLevel; level++)
+                    {
+                        applyLevel.Invoke(building, new object[] { level });
+                        var held = new HashSet<BuildingGuestSeats.Seat>();
+                        int capacity = definition.GetSeatsForLevel(level);
+                        for (int i = 0; i < capacity; i++)
+                        {
+                            var seat = (BuildingGuestSeats.Seat)reserve.Invoke(building, null);
+                            Assert.That(seat, Is.Not.Null);
+                            Assert.That(held.Add(seat), Is.True, "An approaching guest already owns this seat.");
+                        }
+
+                        Assert.That(reserve.Invoke(building, null), Is.Null);
+                        foreach (var seat in held)
+                            release.Invoke(seat, null);
+                    }
+
+                    applyLevel.Invoke(building, new object[] { serviceBuilding.Building.CurrentLevel });
+                }
+            }
+            finally
+            {
+                UnityEngine.Random.state = randomState;
+            }
+        }
 
 
         private static void CheckBoardingSpots((Vector3 Aisle, Vector3 Position)[] spots)

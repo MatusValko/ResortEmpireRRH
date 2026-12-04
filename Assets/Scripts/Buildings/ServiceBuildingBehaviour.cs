@@ -30,6 +30,7 @@ namespace ResortEmpire.Buildings
 
 
         private ServiceDestination _destination;
+        private BuildingGuestSeats _guestSeats;
 
         private IWaveContext _waveContext;
 
@@ -44,6 +45,8 @@ namespace ResortEmpire.Buildings
         internal IWaveContext WaveContext => _waveContext;
 
         internal ServiceDestination Destination => _destination;
+
+        internal BuildingGuestSeats GuestSeats => _guestSeats;
 
 
         internal bool TryGetModelBounds(out Bounds bounds)
@@ -104,6 +107,7 @@ namespace ResortEmpire.Buildings
         private void Awake()
         {
             _destination = GetComponent<ServiceDestination>();
+            _guestSeats = GetComponent<BuildingGuestSeats>();
 
             if (_destination == null || Catalog == null)
             {
@@ -224,6 +228,7 @@ namespace ResortEmpire.Buildings
         private void SyncDestination()
         {
             _destination.SetUnlocked(Building.IsUnlocked);
+            _guestSeats?.ApplyLevel(Building.CurrentLevel);
         }
 
 
