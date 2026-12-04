@@ -3,6 +3,7 @@ using UnityEngine;
 namespace ResortEmpire.Waves
 {
     [DisallowMultipleComponent]
+    [DefaultExecutionOrder(-200)]
     public sealed class WaveControllerBehaviour : MonoBehaviour
     {
         [SerializeField] private WaveCatalog Catalog;

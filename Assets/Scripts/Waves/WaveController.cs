@@ -11,8 +11,16 @@ namespace ResortEmpire.Waves
         private bool _isPublishing;
 
         private bool _arrivalsComplete;
+        private bool _requiresDeparture;
+        private bool _departureComplete;
 
         private long _unfinishedRequests;
+
+        private float _frameDeltaSeconds;
+
+        private float _activeFrameDeltaSeconds;
+
+        private int _frameSpeedMultiplier = 1;
 
 
         public int CurrentWaveNumber { get; private set; }
@@ -22,6 +30,19 @@ namespace ResortEmpire.Waves
         public WaveState State { get; private set; }
 
         public double ElapsedSeconds { get; private set; }
+        public int SpeedMultiplier { get; private set; } = 1;
+        public float SimulationDeltaSeconds => State switch
+        {
+            WaveState.WaveActive => _activeFrameDeltaSeconds,
+            WaveState.WavePaused => 0f,
+            _ => _frameDeltaSeconds
+        };
+        public float SimulationSpeed => State switch
+        {
+            WaveState.WaveActive => _frameSpeedMultiplier,
+            WaveState.WavePaused => 0f,
+            _ => 1f
+        };
 
         public bool IsSequenceComplete { get; private set; }
 
@@ -56,14 +77,47 @@ namespace ResortEmpire.Waves
         }
 
 
+        private bool CanComplete => _arrivalsComplete && _unfinishedRequests == 0
+            && (!_requiresDeparture || _departureComplete);
+
+
+        internal void RequireDeparture()
+        {
+            _requiresDeparture = true;
+        }
+
+
+        internal bool TryReportDepartureComplete(int waveNumber)
+        {
+            if (!_requiresDeparture || _departureComplete || !IsRunningWave(waveNumber))
+                return false;
+
+            _departureComplete = true;
+            CompleteIfReady();
+
+            return true;
+        }
+
+
+        private bool IsRunningWave(int waveNumber)
+        {
+            return waveNumber == CurrentWaveNumber && (State == WaveState.WaveActive
+                || (State == WaveState.WavePaused && _stateBeforePause == WaveState.WaveActive));
+        }
+
+
         public bool TryStartWave()
         {
             if (_isPublishing || State != WaveState.AwaitingWave || IsSequenceComplete)
                 return false;
 
             _arrivalsComplete = false;
+            _departureComplete = false;
             _unfinishedRequests = 0;
             ElapsedSeconds = 0;
+            SpeedMultiplier = 1;
+            _frameSpeedMultiplier = 1;
+            _activeFrameDeltaSeconds = 0f;
             State = WaveState.WaveActive;
             Publish(false, WaveStarted);
 
@@ -71,11 +125,19 @@ namespace ResortEmpire.Waves
         }
 
 
+        public bool TrySetSpeed(int multiplier)
+        {
+            if (_isPublishing || State != WaveState.WaveActive || multiplier is not (1 or 2 or 5))
+                return false;
+
+            SpeedMultiplier = multiplier;
+            return true;
+        }
+
+
         public bool TryReportProgress(WaveProgress progress)
         {
-            bool acceptsProgress = State == WaveState.WaveActive
-                || (State == WaveState.WavePaused && _stateBeforePause == WaveState.WaveActive);
-            if (!acceptsProgress || progress.WaveNumber != CurrentWaveNumber)
+            if (!IsRunningWave(progress.WaveNumber))
                 return false;
 
             if (_arrivalsComplete && (!progress.ArrivalsComplete || progress.UnfinishedRequests > _unfinishedRequests))
@@ -107,6 +169,7 @@ namespace ResortEmpire.Waves
             CurrentWaveNumber++;
             ElapsedSeconds = 0;
             _arrivalsComplete = false;
+            _departureComplete = false;
             _unfinishedRequests = 0;
             State = WaveState.AwaitingWave;
             Publish(true, null);
@@ -122,6 +185,7 @@ namespace ResortEmpire.Waves
                 return false;
 
             _stateBeforePause = State;
+            _activeFrameDeltaSeconds = 0f;
             State = WaveState.WavePaused;
             Publish(false, null);
 
@@ -134,7 +198,10 @@ namespace ResortEmpire.Waves
             if (_isPublishing || State != WaveState.WavePaused)
                 return false;
 
-            bool completedWhilePaused = _stateBeforePause == WaveState.WaveActive && _arrivalsComplete && _unfinishedRequests == 0;
+            bool completedWhilePaused = _stateBeforePause == WaveState.WaveActive && CanComplete;
+            if (completedWhilePaused)
+                SpeedMultiplier = 1;
+
             State = completedWhilePaused ? WaveState.WaveComplete : _stateBeforePause;
             Publish(false, completedWhilePaused ? WaveCompleted : null);
 
@@ -147,16 +214,26 @@ namespace ResortEmpire.Waves
             if (float.IsNaN(deltaTime) || float.IsInfinity(deltaTime) || deltaTime < 0f)
                 throw new ArgumentOutOfRangeException(nameof(deltaTime));
 
-            if (!_isPublishing && State == WaveState.WaveActive)
-                ElapsedSeconds += deltaTime;
+            if (_isPublishing)
+                return;
+
+            _frameDeltaSeconds = deltaTime;
+            if (State != WaveState.WaveActive)
+                return;
+
+            // Every consumer in this frame uses the same multiplier even when the selection changes.
+            _frameSpeedMultiplier = SpeedMultiplier;
+            _activeFrameDeltaSeconds = deltaTime * _frameSpeedMultiplier;
+            ElapsedSeconds += _activeFrameDeltaSeconds;
         }
 
 
         private void CompleteIfReady()
         {
-            if (_isPublishing || State != WaveState.WaveActive || !_arrivalsComplete || _unfinishedRequests != 0)
+            if (_isPublishing || State != WaveState.WaveActive || !CanComplete)
                 return;
 
+            SpeedMultiplier = 1;
             State = WaveState.WaveComplete;
             Publish(false, WaveCompleted);
         }

@@ -30,6 +30,7 @@ namespace ResortEmpire.Buildings
 
 
         private ServiceDestination _destination;
+        private BuildingGuestSeats _guestSeats;
 
         private IWaveContext _waveContext;
 
@@ -41,7 +42,11 @@ namespace ResortEmpire.Buildings
         // Null when the simulation is not configured on this object
         public ServiceBuilding Building { get; private set; }
 
+        internal IWaveContext WaveContext => _waveContext;
+
         internal ServiceDestination Destination => _destination;
+
+        internal BuildingGuestSeats GuestSeats => _guestSeats;
 
 
         internal bool TryGetModelBounds(out Bounds bounds)
@@ -102,6 +107,7 @@ namespace ResortEmpire.Buildings
         private void Awake()
         {
             _destination = GetComponent<ServiceDestination>();
+            _guestSeats = GetComponent<BuildingGuestSeats>();
 
             if (_destination == null || Catalog == null)
             {
@@ -183,7 +189,7 @@ namespace ResortEmpire.Buildings
             Building.SetWorkerAssigned(HasWorker);
 
             _capacityFreed = false;
-            Building.AdvanceTime(Time.deltaTime);
+            Building.AdvanceTime(_waveContext?.SimulationDeltaSeconds ?? Time.deltaTime);
 
             // Once per frame, after all completions: lets Requests seat the next waiting guests
             if (_capacityFreed)
@@ -222,6 +228,7 @@ namespace ResortEmpire.Buildings
         private void SyncDestination()
         {
             _destination.SetUnlocked(Building.IsUnlocked);
+            _guestSeats?.ApplyLevel(Building.CurrentLevel);
         }
 
 

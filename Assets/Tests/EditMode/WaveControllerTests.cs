@@ -74,6 +74,100 @@ namespace ResortEmpire.Tests
 
 
         [Test]
+        public void SpeedSelectionAppliesToTheNextStepWithoutChangingElapsedTime()
+        {
+            _controller.TryStartWave();
+            _controller.AdvanceTime(0.25f);
+            Assert.That(_controller.SpeedMultiplier, Is.EqualTo(1));
+            Assert.That(_controller.SimulationDeltaSeconds, Is.EqualTo(0.25f));
+
+            Assert.That(_controller.TrySetSpeed(5), Is.True);
+            Assert.That(_controller.SimulationDeltaSeconds, Is.EqualTo(0.25f));
+            Assert.That(_controller.SimulationSpeed, Is.EqualTo(1f));
+            _controller.AdvanceTime(0.25f);
+            Assert.That(_controller.SimulationDeltaSeconds, Is.EqualTo(1.25f));
+            Assert.That(_controller.SimulationSpeed, Is.EqualTo(5f));
+            Assert.That(_controller.ElapsedSeconds, Is.EqualTo(1.5d));
+
+            Assert.That(_controller.TrySetSpeed(2), Is.True);
+            _controller.AdvanceTime(0.25f);
+            Assert.That(_controller.SimulationDeltaSeconds, Is.EqualTo(0.5f));
+            Assert.That(_controller.ElapsedSeconds, Is.EqualTo(2d));
+
+            Assert.That(_controller.TrySetSpeed(1), Is.True);
+            _controller.AdvanceTime(0.25f);
+            Assert.That(_controller.ElapsedSeconds, Is.EqualTo(2.25d));
+        }
+
+
+        [Test]
+        public void PausingKeepsSpeedAndStopsTheStepUntilTheWaveResumes()
+        {
+            Assert.That(_controller.TrySetSpeed(5), Is.False);
+            _controller.TryStartWave();
+            _controller.TrySetSpeed(5);
+            _controller.AdvanceTime(0.125f);
+            _controller.TryPause();
+            _controller.AdvanceTime(1f);
+
+            Assert.That(_controller.TrySetSpeed(2), Is.False);
+            Assert.That(_controller.SpeedMultiplier, Is.EqualTo(5));
+            Assert.That(_controller.SimulationDeltaSeconds, Is.Zero);
+            Assert.That(_controller.SimulationSpeed, Is.Zero);
+            Assert.That(_controller.ElapsedSeconds, Is.EqualTo(0.625d));
+
+            _controller.TryResume();
+            Assert.That(_controller.SimulationDeltaSeconds, Is.Zero);
+            _controller.AdvanceTime(0.125f);
+            Assert.That(_controller.SimulationSpeed, Is.EqualTo(5f));
+            Assert.That(_controller.ElapsedSeconds, Is.EqualTo(1.25d));
+        }
+
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CompletionResetsSpeedBeforeTheNextWave(bool finishOnResume)
+        {
+            _controller.TryStartWave();
+            _controller.TrySetSpeed(5);
+            _controller.AdvanceTime(0.25f);
+            if (finishOnResume)
+                _controller.TryPause();
+
+            _source.Emit(1, true, 0);
+            if (finishOnResume)
+                _controller.TryResume();
+
+            Assert.That(_controller.State, Is.EqualTo(WaveState.WaveComplete));
+            Assert.That(_controller.TrySetSpeed(2), Is.False);
+            Assert.That(_controller.SpeedMultiplier, Is.EqualTo(1));
+            Assert.That(_controller.SimulationDeltaSeconds, Is.EqualTo(0.25f));
+            Assert.That(_controller.SimulationSpeed, Is.EqualTo(1f));
+
+            _controller.TryConfirmResult();
+            _controller.TryStartWave();
+            _controller.AdvanceTime(0.25f);
+            Assert.That(_controller.CurrentWaveNumber, Is.EqualTo(2));
+            Assert.That(_controller.SpeedMultiplier, Is.EqualTo(1));
+            Assert.That(_controller.ElapsedSeconds, Is.EqualTo(0.25d));
+        }
+
+
+        [TestCase(-1)]
+        [TestCase(0)]
+        [TestCase(3)]
+        [TestCase(4)]
+        [TestCase(6)]
+        public void RejectsUnsupportedSpeed(int multiplier)
+        {
+            _controller.TryStartWave();
+            _controller.TrySetSpeed(2);
+            Assert.That(_controller.TrySetSpeed(multiplier), Is.False);
+            Assert.That(_controller.SpeedMultiplier, Is.EqualTo(2));
+        }
+
+
+        [Test]
         public void RequiresClosedArrivalsAndNoUnfinishedRequests()
         {
             _controller.TryStartWave();

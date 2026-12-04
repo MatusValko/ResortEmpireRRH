@@ -22,6 +22,8 @@ namespace ResortEmpire.Requests
         private readonly Queue<(RequestArrival Request, CustomerWalk Customer)> _overflow = new();
 
         private readonly Queue<(QueuedRequest Request, CustomerWalk Customer, double ReservedAt)> _reserved = new();
+        private readonly Queue<CustomerWalk> _leaving = new();
+        private CustomerWalk _usingEntrance;
 
 
         internal ServiceDestination Destination { get; }
@@ -125,18 +127,53 @@ namespace ResortEmpire.Requests
 
         internal void ReserveHead(QueuedRequest request, double reservedAt)
         {
+            if (_usingEntrance != null || _leaving.Count != 0)
+                return;
+
             if (!Destination.IsAvailable || !_building.isActiveAndEnabled || !_building.Building.TryReserveService(request))
                 return;
 
             CustomerWalk first = _line[0].Customer;
             _line.RemoveAt(0);
             _reserved.Enqueue((request, first, reservedAt));
+            _usingEntrance = first;
             first.GoToServicePoint(_servicePoint);
 
             for (int i = 0; i < _line.Count; i++)
                 _line[i].Customer.MoveToQueueSlot(_slots[i]);
 
             AdmitNext();
+        }
+
+
+        internal BuildingGuestSeats.Seat ReserveGuestSeat()
+        {
+            return _building.GuestSeats?.ReserveFreeSeat();
+        }
+
+
+        internal void EnqueueExit(CustomerWalk customer)
+        {
+            _leaving.Enqueue(customer);
+        }
+
+
+        internal bool TryEnterExit(CustomerWalk customer)
+        {
+            if (_usingEntrance != null || !_leaving.TryPeek(out CustomerWalk next) || next != customer)
+                return false;
+
+            _leaving.Dequeue();
+            _usingEntrance = customer;
+
+            return true;
+        }
+
+
+        internal void ReleaseEntrance(CustomerWalk customer)
+        {
+            if (_usingEntrance == customer)
+                _usingEntrance = null;
         }
 
 
@@ -161,6 +198,8 @@ namespace ResortEmpire.Requests
             _line.Clear();
             _overflow.Clear();
             _reserved.Clear();
+            _leaving.Clear();
+            _usingEntrance = null;
         }
 
 

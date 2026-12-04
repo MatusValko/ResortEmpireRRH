@@ -127,6 +127,13 @@ namespace ResortEmpire.UI
 
         private void FrameResort(Canvas canvas)
         {
+            if (ResortCamera == null || canvas == null || SafeArea == null || ResortViewport == null)
+                return;
+
+            Rect canvasPixels = canvas.pixelRect;
+            if (canvasPixels.width <= 0f || canvasPixels.height <= 0f)
+                return;
+
             Vector2 resortSize = SafeArea.rect.size;
             float bottom = _usesWavePanel ? Mathf.Min(72f, resortSize.y * 0.09f) : Mathf.Min(216f, resortSize.y * 0.3f);
             float right = _usesWavePanel ? 20f + WavePanelWidth * _wavePanelProgress : Mathf.Min(320f, resortSize.x * 0.35f);
@@ -137,7 +144,6 @@ namespace ResortEmpire.UI
             ResortViewport.GetWorldCorners(_corners);
             Vector2 bottomLeft = RectTransformUtility.WorldToScreenPoint(null, _corners[0]);
             Vector2 topRight = RectTransformUtility.WorldToScreenPoint(null, _corners[2]);
-            Rect canvasPixels = canvas.pixelRect;
             Rect viewport = Rect.MinMaxRect(Mathf.Clamp01((bottomLeft.x - canvasPixels.xMin) / canvasPixels.width),
                 Mathf.Clamp01((bottomLeft.y - canvasPixels.yMin) / canvasPixels.height),
                 Mathf.Clamp01((topRight.x - canvasPixels.xMin) / canvasPixels.width),
@@ -191,6 +197,9 @@ namespace ResortEmpire.UI
             }
 
             Rect pixels = ResortCamera.pixelRect;
+            if (pixels.width <= 0f || pixels.height <= 0f)
+                return;
+
             // Reserve room above the models for the building status labels.
             float topPadding = Mathf.Min(96f * uiScale, framingPixels.height * 0.3f);
             float bottomPadding = Mathf.Min(24f * uiScale, framingPixels.height * 0.1f);

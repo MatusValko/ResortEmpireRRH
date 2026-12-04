@@ -83,7 +83,7 @@ namespace ResortEmpire.Economy
                 return;
 
             foreach (BuildingBoost boost in _boosts.Values)
-                boost.AdvanceTime(Time.deltaTime);
+                boost.AdvanceTime(_wave.SimulationDeltaSeconds);
         }
 
 

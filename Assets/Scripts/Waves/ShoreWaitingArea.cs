@@ -46,7 +46,7 @@ namespace ResortEmpire.Waves
         }
 
 
-        internal void Generate(int limit)
+        internal void Generate(int limit, float minimumX)
         {
             _spots.Clear();
             _obstacles.Clear();
@@ -77,7 +77,8 @@ namespace ResortEmpire.Waves
                     access = roadCentre + sideOffset;
                 }
 
-                if (IsSeparated(home, access) && IsClear(home, WanderRadius + GuestRadius)
+                if (home.x >= minimumX && access.x >= minimumX
+                    && IsSeparated(home, access) && IsClear(home, WanderRadius + GuestRadius)
                     && IsConnectorClear(access, home))
                     _spots.Add(new Spot(home, access, sideOffset));
             }
