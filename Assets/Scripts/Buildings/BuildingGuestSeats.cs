@@ -41,6 +41,8 @@ namespace ResortEmpire.Buildings
             internal void Release() => _reserved = false;
         }
 
+        [SerializeField] private Transform FurnitureRoot;
+
         [SerializeField] private GameObject[] LevelTwoFurniture = Array.Empty<GameObject>();
 
         [SerializeField] private GameObject[] LevelThreeFurniture = Array.Empty<GameObject>();
@@ -49,6 +51,9 @@ namespace ResortEmpire.Buildings
 
 
         private int _visibleLevel;
+
+
+        internal Transform Furniture => FurnitureRoot;
 
 
         internal void ApplyLevel(int level)

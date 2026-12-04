@@ -99,6 +99,37 @@ namespace ResortEmpire.Tests
         }
 
         [Test]
+        public void PoolFurnitureIsHiddenByTheSiteAndRestoredOnUnlock()
+        {
+            Scene scene = EditorSceneManager.OpenScene(GameScenePath, OpenSceneMode.Additive);
+            try
+            {
+                var pool = scene.GetRootGameObjects()
+                    .SelectMany(root => root.GetComponentsInChildren<ServiceBuildingBehaviour>(true))
+                    .Single(building => building.name == "Pool");
+                Transform furniture = pool.GetComponent<BuildingGuestSeats>().Furniture;
+                Assert.That(furniture, Is.SameAs(pool.transform.Find("PoolSlots")));
+                Renderer[] renderers = furniture.GetComponentsInChildren<Renderer>(true);
+                Assert.That(renderers, Is.Not.Empty);
+                bool[] enabledBeforeLock = renderers.Select(renderer => renderer.enabled).ToArray();
+                var poolSite = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Buildings/ConstructionSite_Pool.prefab");
+                using var visuals = new BuildingConstructionSiteVisuals(poolSite);
+
+                Transform model = pool.FindModel();
+                visuals.SetLocked(model, pool.transform, true, furniture: furniture);
+                Assert.That(visuals.GetSite(model), Is.Not.Null);
+                Assert.That(renderers.Any(renderer => renderer.enabled), Is.False);
+
+                visuals.SetLocked(model, pool.transform, false, furniture: furniture);
+                Assert.That(renderers.Select(renderer => renderer.enabled), Is.EqualTo(enabledBeforeLock));
+            }
+            finally
+            {
+                EditorSceneManager.CloseScene(scene, true);
+            }
+        }
+
+        [Test]
         public void SelectPrefabPrefersTheBuildingVariantAndFallsBackToTheSharedSite()
         {
             var shared = new GameObject("Shared");

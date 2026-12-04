@@ -76,7 +76,8 @@ namespace ResortEmpire.Buildings
             return model != null && _states.TryGetValue(model, out BuildingVisualState state) ? state.ConstructionSite : null;
         }
 
-        internal void SetLocked(Transform model, Transform buildingRoot, bool locked, GameObject siteVariant = null)
+        internal void SetLocked(Transform model, Transform buildingRoot, bool locked, GameObject siteVariant = null,
+            Transform furniture = null)
         {
             if (model == null || buildingRoot == null)
                 return;
@@ -111,6 +112,14 @@ namespace ResortEmpire.Buildings
             Place(site.transform, buildingRoot, model, layout, position, rotation, plotSize);
 
             Renderer[] renderers = model.GetComponentsInChildren<Renderer>(true);
+            if (furniture != null && !furniture.IsChildOf(model))
+            {
+                Renderer[] furnitureRenderers = furniture.GetComponentsInChildren<Renderer>(true);
+                int modelRendererCount = renderers.Length;
+                Array.Resize(ref renderers, modelRendererCount + furnitureRenderers.Length);
+                furnitureRenderers.CopyTo(renderers, modelRendererCount);
+            }
+
             _states.Add(model, new BuildingVisualState
             {
                 Renderers = renderers,

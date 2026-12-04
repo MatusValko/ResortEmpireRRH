@@ -45,7 +45,7 @@ namespace ResortEmpire.Buildings
                 bool locked = !Building.Building.IsUnlocked;
                 LockMarker.SetActive(locked);
                 Transform model = Building.FindModel();
-                visuals.SetLocked(model, Building.transform, locked, ConstructionSiteVariant);
+                visuals.SetLocked(model, Building.transform, locked, ConstructionSiteVariant, Building.GuestSeats?.Furniture);
                 if (locked && visuals.TryGetMarkerAnchor(model, out Vector3 anchor))
                     LockMarker.transform.position = anchor + Vector3.up * MarkerHeightAbovePost;
 
