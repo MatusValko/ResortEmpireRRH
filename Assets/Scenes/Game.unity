@@ -2788,6 +2788,37 @@ Transform:
   - {fileID: 872822908}
   m_Father: {fileID: 1677757808}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &265940361
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 265940362}
+  m_Layer: 0
+  m_Name: BoatExit
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &265940362
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 265940361}
+  serializedVersion: 2
+  m_LocalRotation: {x: -0, y: -0.24581489, z: -0, w: 0.9693168}
+  m_LocalPosition: {x: -8.290264, y: -1.605, z: -15.838696}
+  m_LocalScale: {x: 50, y: 50, z: 50}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 1524792864}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &272818773
 GameObject:
   m_ObjectHideFlags: 0
@@ -7673,8 +7704,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 623611459}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0.23505056, z: -0, w: 0.9719832}
-  m_LocalPosition: {x: 0.03956424, y: 0.037, z: 0.002504057}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -0.0131, y: 0.037, z: 0.0153}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -15790,6 +15821,7 @@ Transform:
   - {fileID: 1028536227}
   - {fileID: 94189034}
   - {fileID: 675768194}
+  - {fileID: 265940362}
   - {fileID: 625485408}
   - {fileID: 585860196}
   - {fileID: 1531658464}
@@ -15819,6 +15851,7 @@ MonoBehaviour:
   ShipSpawn: {fileID: 94189034}
   ShipApproach: {fileID: 675768194}
   Dock: {fileID: 1028536227}
+  BoatExit: {fileID: 0}
   Shore: {fileID: 625485408}
   StagingArea: {fileID: 585860196}
   WaitingAreaSize: {x: 4.49, y: 1.18}

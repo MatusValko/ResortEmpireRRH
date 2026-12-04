@@ -1,12 +1,16 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 
 using NUnit.Framework;
+using ResortEmpire.Buildings;
 using ResortEmpire.Requests;
 using ResortEmpire.Services;
 using ResortEmpire.Waves;
 using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace ResortEmpire.Tests
@@ -97,5 +101,290 @@ namespace ResortEmpire.Tests
                 Object.DestroyImmediate(host);
             }
         }
+
+
+        [Test]
+        public void BeachQueueUsesCurrentPredecessorAndReleasesRemovedGuests()
+        {
+            var host = new GameObject("Beach Queue");
+            try
+            {
+                var queue = new LinkedList<(CustomerWalk Guest, Vector3 Entrance)>();
+                var first = queue.AddLast((MakeGuest(1f), Vector3.zero));
+                var second = queue.AddLast((MakeGuest(2f), Vector3.zero));
+                var third = queue.AddLast((MakeGuest(3f), Vector3.zero));
+                var getDistance = typeof(CustomerArrivalBehaviour).GetMethod("GetBeachQueueDistance",
+                    BindingFlags.Static | BindingFlags.NonPublic);
+
+                CustomerWalk MakeGuest(float x)
+                {
+                    var guest = new GameObject("Guest").AddComponent<CustomerWalk>();
+                    guest.transform.SetParent(host.transform);
+                    guest.transform.position = Vector3.right * x;
+                    return guest;
+                }
+
+                float Distance(LinkedListNode<(CustomerWalk Guest, Vector3 Entrance)> node)
+                {
+                    return (float)getDistance.Invoke(null, new object[] { node });
+                }
+
+                Assert.That(Distance(first), Is.Zero);
+                Assert.That(Distance(second), Is.EqualTo(1.40f).Within(0.001f));
+                first.Value.Guest.transform.position = Vector3.right * 0.5f;
+                Assert.That(Distance(second), Is.EqualTo(0.90f).Within(0.001f));
+                queue.RemoveFirst();
+                Assert.That(Distance(first), Is.LessThan(0f));
+                Assert.That(Distance(second), Is.Zero);
+                Assert.That(Distance(third), Is.EqualTo(2.40f).Within(0.001f));
+                queue.Clear();
+                Assert.That(Distance(third), Is.LessThan(0f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(host);
+            }
+        }
+
+
+        [UnityTest]
+        public IEnumerator LateWavesWaitForAllGuestsAndForTheShipToReachBoatExit()
+        {
+            yield return new EnterPlayMode();
+
+            Transform boatExit = null;
+            void StartAtPenultimateWave(Scene scene, LoadSceneMode mode)
+            {
+                var waves = Object.FindFirstObjectByType<WaveControllerBehaviour>();
+                var catalog = (WaveCatalog)typeof(WaveControllerBehaviour).GetField("Catalog", PrivateInstance).GetValue(waves);
+                var controller = (WaveController)Activator.CreateInstance(typeof(WaveController), PrivateInstance, null,
+                    new object[] { catalog, WaveCatalog.RequiredWaveCount - 1 }, null);
+                typeof(WaveControllerBehaviour).GetProperty(nameof(WaveControllerBehaviour.Controller)).SetValue(waves, controller);
+
+                var arrivals = Object.FindFirstObjectByType<CustomerArrivalBehaviour>();
+                var dock = (Transform)typeof(CustomerArrivalBehaviour).GetField("Dock", PrivateInstance).GetValue(arrivals);
+                boatExit = (Transform)typeof(CustomerArrivalBehaviour).GetField("BoatExit", PrivateInstance).GetValue(arrivals);
+                if (boatExit == null)
+                    boatExit = arrivals.transform.Find("BoatExit");
+
+                if (boatExit == null)
+                {
+                    boatExit = new GameObject("BoatExit").transform;
+                    boatExit.SetParent(arrivals.transform);
+                }
+
+                boatExit.SetPositionAndRotation(dock.position + new Vector3(9f, 0f, -9f), Quaternion.Euler(0f, 135f, 0f));
+            }
+
+            SceneManager.sceneLoaded += StartAtPenultimateWave;
+            yield return SceneManager.LoadSceneAsync("Game");
+            SceneManager.sceneLoaded -= StartAtPenultimateWave;
+            yield return null;
+
+            float previousCaptureDelta = Time.captureDeltaTime;
+            Time.captureDeltaTime = 0.02f;
+            try
+            {
+                var controller = Object.FindFirstObjectByType<WaveControllerBehaviour>().Controller;
+                var arrivals = Object.FindFirstObjectByType<CustomerArrivalBehaviour>();
+                var requests = Object.FindFirstObjectByType<RequestArrivalsBehaviour>();
+                var results = Object.FindFirstObjectByType<WaveResultsBehaviour>();
+                var ship = (Transform)typeof(CustomerArrivalBehaviour).GetField("Ship", PrivateInstance).GetValue(arrivals);
+                var dock = (Transform)typeof(CustomerArrivalBehaviour).GetField("Dock", PrivateInstance).GetValue(arrivals);
+                var shipSpeed = (float)typeof(CustomerArrivalBehaviour).GetField("ShipSpeed", PrivateInstance).GetValue(arrivals);
+                var staged = typeof(CustomerArrivalBehaviour).GetField("_stagedGuests", PrivateInstance);
+                var returning = typeof(CustomerArrivalBehaviour).GetField("_returningGuests", PrivateInstance);
+                var beachQueue = (ICollection)typeof(CustomerArrivalBehaviour).GetField("_beachQueue", PrivateInstance).GetValue(arrivals);
+                var capacity = typeof(CustomerArrivalBehaviour).GetField("_boardingCapacity", PrivateInstance);
+                var boardingGroup = typeof(CustomerArrivalBehaviour).GetField("_boardingGroup", PrivateInstance);
+                var boarded = typeof(CustomerArrivalBehaviour).GetField("_boarded", PrivateInstance);
+                var customers = typeof(CustomerArrivalBehaviour).GetField("_customers", PrivateInstance);
+                var beachGuests = (Queue<(CustomerWalk Guest, int Spot, double ReadyAt)>)
+                    typeof(CustomerArrivalBehaviour).GetField("_boardingGuests", PrivateInstance).GetValue(arrivals);
+                var boardingSpots = ((Vector3 Aisle, Vector3 Position)[])
+                    typeof(CustomerArrivalBehaviour).GetField("_boardingSpots", PrivateInstance).GetValue(arrivals);
+                CheckBoardingSpots(boardingSpots);
+                var isReturning = typeof(CustomerWalk).GetProperty("IsReturning", PrivateInstance);
+                var isAtBuilding = typeof(CustomerWalk).GetProperty("IsAtBuilding", PrivateInstance);
+                var requestId = typeof(CustomerWalk).GetProperty("RequestId", PrivateInstance);
+                Camera camera = Camera.main;
+
+                foreach (var building in Object.FindObjectsByType<ServiceBuildingBehaviour>(FindObjectsSortMode.None))
+                {
+                    building.Building.Unlock();
+                    building.HasWorker = true;
+                }
+
+                HashSet<int> boardingCapacities = new();
+                HashSet<int> groupSizes = new();
+                HashSet<Vector3> visitedSpots = new();
+                for (int wave = WaveCatalog.RequiredWaveCount - 1; wave <= WaveCatalog.RequiredWaveCount; wave++)
+                {
+                    Assert.That(controller.CurrentWaveNumber, Is.EqualTo(wave));
+                    Assert.That(controller.TryStartWave(), Is.True);
+                    Assert.That(controller.SpeedMultiplier, Is.EqualTo(1));
+                    int speed = wave == WaveCatalog.RequiredWaveCount ? 5 : 2;
+                    Assert.That(controller.TrySetSpeed(speed), Is.True);
+                    long total = controller.CurrentWave.TotalRequestCount;
+                    camera.aspect = wave == WaveCatalog.RequiredWaveCount ? 4f / 3f : 16f / 9f;
+                    bool sawGuestWander = false;
+                    bool sawBoardingDuringService = false;
+                    bool sawAllServedAtDock = false;
+                    bool pausedOnStairs = false;
+                    bool pausedDuringDeparture = false;
+                    bool sawAllBoarded = false;
+                    int boardedBeforeGroup = -1;
+
+                    for (int frame = 0; frame < 18000 && controller.State != WaveState.WaveComplete; frame++)
+                    {
+                        bool atDock = (ship.position - dock.position).sqrMagnitude < 0.0001f;
+                        int boardedCount = (int)boarded.GetValue(arrivals);
+                        int stagedCount = (int)staged.GetValue(arrivals);
+                        int boardingCapacity = (int)capacity.GetValue(arrivals);
+                        Assert.That(boardingCapacity, Is.InRange(1, 4));
+                        Assert.That(stagedCount, Is.LessThanOrEqualTo(boardingCapacity));
+                        Assert.That((long)boardedCount + stagedCount + beachQueue.Count + (int)returning.GetValue(arrivals),
+                            Is.EqualTo(requests.Queues.TotalCompleted), "Every served guest should immediately join the return flow.");
+                        boardingCapacities.Add(boardingCapacity);
+                        foreach (var guest in beachGuests)
+                        {
+                            Vector3 position = boardingSpots[guest.Spot].Position;
+                            if (visitedSpots.Add(position))
+                                CheckGround(position);
+                        }
+
+                        if ((bool)boardingGroup.GetValue(arrivals))
+                        {
+                            if (boardedBeforeGroup < 0)
+                                boardedBeforeGroup = boardedCount;
+                        }
+                        else if (boardedBeforeGroup >= 0)
+                        {
+                            groupSizes.Add(boardedCount - boardedBeforeGroup);
+                            boardedBeforeGroup = -1;
+                        }
+                        if (!sawGuestWander && beachGuests.TryPeek(out var first))
+                            sawGuestWander = (first.Guest.transform.position - boardingSpots[first.Spot].Position).sqrMagnitude > 0.0004f;
+
+                        if (atDock && boardedCount > 0 && requests.Queues.TotalCompleted < total)
+                            sawBoardingDuringService = true;
+
+                        if (requests.Queues.TotalCompleted == total && atDock && boardedCount < total)
+                        {
+                            sawAllServedAtDock = true;
+                            Assert.That(results.Result?.WaveNumber, Is.Not.EqualTo(wave));
+                        }
+
+                        if (!pausedOnStairs && requests.Queues.GetCompletedCount(ServiceType.OceanView) > 0)
+                        {
+                            foreach (CustomerWalk guest in Object.FindObjectsByType<CustomerWalk>(FindObjectsSortMode.None))
+                            {
+                                if (!(bool)isReturning.GetValue(guest) || (bool)isAtBuilding.GetValue(guest)
+                                    || !requests.Queues.TryGetServiceRecord((long)requestId.GetValue(guest), out RequestServiceRecord record)
+                                    || record.Queued.Request.Service != ServiceType.OceanView)
+                                    continue;
+
+                                Animator guestAnimator = guest.GetComponentInChildren<Animator>();
+                                yield return null;
+                                Assert.That(guestAnimator.speed, Is.EqualTo(speed));
+                                Assert.That(controller.TryPause(), Is.True);
+                                Vector3 position = guest.transform.position;
+                                yield return null;
+                                yield return null;
+                                Assert.That(guest.transform.position, Is.EqualTo(position));
+                                Assert.That(guestAnimator.speed, Is.Zero);
+                                Assert.That(controller.TryResume(), Is.True);
+                                pausedOnStairs = true;
+                                break;
+                            }
+                        }
+
+                        if (boardedCount == total && atDock)
+                            sawAllBoarded = true;
+
+                        if (sawAllBoarded && !atDock && !pausedDuringDeparture)
+                        {
+                            Vector3 position = ship.position;
+                            yield return null;
+                            Assert.That(Vector3.Distance(position, ship.position),
+                                Is.EqualTo(shipSpeed * Time.captureDeltaTime * speed).Within(0.01f));
+                            Assert.That(controller.TryPause(), Is.True);
+                            position = ship.position;
+                            yield return null;
+                            yield return null;
+                            Assert.That(ship.position, Is.EqualTo(position));
+                            Assert.That(results.Result?.WaveNumber, Is.Not.EqualTo(wave));
+                            Assert.That(controller.TryResume(), Is.True);
+                            Assert.That(controller.SpeedMultiplier, Is.EqualTo(speed));
+                            pausedDuringDeparture = true;
+                        }
+
+                        yield return null;
+                    }
+
+                    Assert.That(controller.State, Is.EqualTo(WaveState.WaveComplete),
+                        $"Wave {wave}: served {requests.Queues.TotalCompleted}, staged {staged.GetValue(arrivals)}, boarded {boarded.GetValue(arrivals)} of {total}.");
+                    Assert.That(sawGuestWander, Is.True, "Guests should wander on the beach before boarding.");
+                    Assert.That(sawBoardingDuringService, Is.True, "At least one group should board while others are still being served.");
+                    Assert.That(pausedOnStairs, Is.True, "A served bungalow guest must walk back out.");
+                    Assert.That(sawAllServedAtDock && sawAllBoarded && pausedDuringDeparture, Is.True,
+                        $"Wave {wave}: served at dock {sawAllServedAtDock}, boarded {sawAllBoarded}, paused {pausedDuringDeparture}.");
+                    Assert.That(ship.position, Is.EqualTo(boatExit.position), "The wave must end at BoatExit.");
+                    Assert.That(Quaternion.Angle(ship.rotation, boatExit.rotation), Is.LessThan(0.01f));
+                    var guests = ((Transform)customers.GetValue(arrivals)).GetComponentsInChildren<CustomerWalk>(true);
+                    Assert.That(guests.Length, Is.EqualTo(total));
+                    Assert.That(Array.TrueForAll(guests, guest => !guest.gameObject.activeSelf), Is.True,
+                        "Every boarded guest should have an inactive root until wave cleanup.");
+                    Assert.That(ship.gameObject.activeSelf, Is.False);
+                    Assert.That(controller.SpeedMultiplier, Is.EqualTo(1));
+                    Assert.That(results.Result?.WaveNumber, Is.EqualTo(wave));
+                    Assert.That(controller.TryConfirmResult(), Is.True);
+                }
+
+                Assert.That(boardingCapacities.Count, Is.GreaterThan(1));
+                Assert.That(groupSizes, Is.SupersetOf(new[] { 1, 2, 3 }));
+                Assert.That(visitedSpots.Count, Is.GreaterThan(boardingSpots.Length));
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousCaptureDelta;
+            }
+
+            yield return new ExitPlayMode();
+        }
+
+
+
+        private static void CheckBoardingSpots((Vector3 Aisle, Vector3 Position)[] spots)
+        {
+            var scenery = new List<Renderer>(GameObject.Find("Environment").GetComponentsInChildren<Renderer>());
+            scenery.AddRange(GameObject.Find("Buildings").GetComponentsInChildren<Renderer>());
+            Assert.That(spots, Has.Length.EqualTo(6));
+
+            foreach (var entry in spots)
+            {
+                Vector3 spot = entry.Position;
+                CheckGround(spot);
+                CheckGround(entry.Aisle);
+
+                foreach (Renderer renderer in scenery)
+                {
+                    Bounds bounds = renderer.bounds;
+                    bounds.Expand(new Vector3(0.34f, 0f, 0.34f));
+                    Assert.That(renderer.enabled && bounds.Contains(spot + Vector3.up * 0.20f), Is.False,
+                        $"Boarding spot {spot} intersects {renderer.name}.");
+                }
+            }
+        }
+
+
+        private static void CheckGround(Vector3 point)
+        {
+            Assert.That(Physics.Raycast(point + Vector3.up * 0.3f, Vector3.down, out RaycastHit hit, 0.65f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore), Is.True, $"No ground at {point}.");
+            Assert.That(hit.collider.name, Is.EqualTo("Island").Or.EqualTo("Grass"), $"Unexpected ground at {point}.");
+            Assert.That(point.y, Is.EqualTo(hit.point.y).Within(0.01f));
+        }
+
     }
 }

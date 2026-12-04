@@ -32,11 +32,13 @@ namespace ResortEmpire.Waves
         private Transform _queueSlot;
 
         private Transform _servicePoint;
+        private Coroutine _boardingWait;
 
 
         internal bool IsAshore { get; private set; }
 
         internal bool IsAtBuilding { get; private set; }
+        internal bool IsReturning { get; private set; }
 
         internal long RequestId { get; private set; }
 
@@ -46,6 +48,13 @@ namespace ResortEmpire.Waves
 
         internal bool IsAtQueueSlot => IsOnQueueLane && _queueSlot != null
             && (transform.position - _queueSlot.position).sqrMagnitude <= 0.0001f;
+
+
+        private void Update()
+        {
+            if (_wave != null && Animator != null && Animator.isActiveAndEnabled)
+                Animator.speed = _wave.SimulationSpeed;
+        }
 
 
         internal void Begin(IWaveContext wave, Vector3 shore, Vector3? shoreAccess, ShoreWaitingArea.Spot spot,
@@ -91,17 +100,26 @@ namespace ResortEmpire.Waves
             if (_queueSlot == null)
                 onReady(this);
 
-            Vector3 sideOffset = Vector3.zero;
             if (spot != null && _queueSlot == null)
             {
-                sideOffset = spot.SideOffset;
+                Vector3 sideOffset = spot.SideOffset;
                 if (shoreAccess.HasValue)
                     yield return MoveTo(shoreAccess.Value + sideOffset);
 
                 yield return MoveTo(spot.Access);
                 yield return MoveTo(spot.Position);
-                yield return WaitOnShore(spot.Position);
+                yield return WaitOnShore(spot.Position, () => _queueSlot == null);
                 yield return MoveTo(spot.Access);
+                if (shoreAccess.HasValue && _approach != null)
+                {
+                    Vector3 entry = _approach[0];
+                    yield return MoveTo(new Vector3(spot.Access.x, entry.y, spot.Access.z) - sideOffset
+                        + (entry - shoreAccess.Value));
+                }
+            }
+            else if (_approach != null)
+            {
+                yield return MoveTo(_approach[0]);
             }
             else if (shoreAccess.HasValue)
             {
@@ -114,7 +132,6 @@ namespace ResortEmpire.Waves
             SetWalking(true);
             if (_approach != null)
             {
-                yield return MoveTo(_approach[0] + sideOffset);
                 for (int i = 1; i < _approach.Length; i++)
                     yield return MoveTo(_approach[i]);
             }
@@ -126,10 +143,7 @@ namespace ResortEmpire.Waves
 
             SetWalking(false);
             while (_wave.State == WaveState.WavePaused || !_queue.CanEnterLane(this))
-            {
-                Animator.speed = _wave.SimulationSpeed;
                 yield return null;
-            }
 
             IsOnQueueLane = true;
             yield return FollowQueue();
@@ -147,23 +161,122 @@ namespace ResortEmpire.Waves
             }
 
             IsAtBuilding = true;
+            IsOnQueueLane = false;
             Animator.gameObject.SetActive(false);
+            _queue.ReleaseEntrance(this);
         }
 
 
-        private IEnumerator WaitOnShore(Vector3 home)
+        internal void BeginReturn(Vector3[] queueBypass, Vector3[] returnPath, Vector3? beachEntrance,
+            Func<CustomerWalk, Vector3?, IEnumerator> waitForBoardingSpot)
         {
-            while (_queueSlot == null)
+            IsReturning = true;
+            _queue.EnqueueExit(this);
+            StartCoroutine(FollowReturn(queueBypass, returnPath, beachEntrance, waitForBoardingSpot));
+        }
+
+
+        private IEnumerator FollowReturn(Vector3[] queueBypass, Vector3[] returnPath, Vector3? beachEntrance,
+            Func<CustomerWalk, Vector3?, IEnumerator> waitForBoardingSpot)
+        {
+            while (_wave.State == WaveState.WavePaused || !_queue.TryEnterExit(this))
+                yield return null;
+
+            IsAtBuilding = false;
+            Animator.gameObject.SetActive(true);
+            SetWalking(true);
+
+            if (_serviceApproach != null)
             {
-                SetWalking(false);
-                double nextWalk = _wave.ElapsedSeconds + UnityEngine.Random.Range(1.5f, 4f);
-                while (_queueSlot == null && _wave.ElapsedSeconds < nextWalk)
+                for (int i = _serviceApproach.Length - 2; i >= 0; i--)
+                    yield return MoveTo(_serviceApproach[i]);
+            }
+            else
+            {
+                yield return MoveTo(_path[^1].position);
+            }
+
+            yield return MoveTo(queueBypass[0]);
+            _queue.ReleaseEntrance(this);
+            for (int i = 1; i < queueBypass.Length; i++)
+                yield return MoveTo(queueBypass[i]);
+
+            foreach (Vector3 point in returnPath)
+                yield return MoveTo(point);
+
+            yield return waitForBoardingSpot(this, beachEntrance);
+        }
+
+
+        internal IEnumerator FollowBeachQueue(Vector3 entrance, Func<float> distanceFromEntrance)
+        {
+            Vector3 start = transform.position;
+            bool walking = true;
+            float distance;
+            while ((distance = distanceFromEntrance()) >= 0f)
+            {
+                Vector3 destination = Vector3.MoveTowards(entrance, start, distance);
+                bool moving = (destination - transform.position).sqrMagnitude > 0.0001f;
+                if (moving != walking)
                 {
-                    Animator.speed = _wave.SimulationSpeed;
-                    yield return null;
+                    SetWalking(moving);
+                    walking = moving;
                 }
 
-                if (_queueSlot != null)
+                if (moving && _wave.State == WaveState.WaveActive)
+                    StepTowards(destination);
+
+                yield return null;
+            }
+        }
+
+
+        internal void WalkToBoardingSpot(Vector3[] access, Vector3 aisle, Vector3 spot, Action onReady)
+        {
+            _boardingWait = StartCoroutine(WalkToBoardingSpotRoutine(access, aisle, spot, onReady));
+        }
+
+
+        private IEnumerator WalkToBoardingSpotRoutine(Vector3[] access, Vector3 aisle, Vector3 spot, Action onReady)
+        {
+            SetWalking(true);
+            foreach (Vector3 point in access)
+                yield return MoveTo(point);
+
+            yield return MoveTo(aisle);
+            yield return MoveTo(spot);
+            onReady();
+
+            yield return WaitOnShore(spot, () => true, pauseRange: new Vector2(1f, 2.3f));
+        }
+
+
+        internal IEnumerator WalkAboard(Vector3 aisle, Vector3[] access, Vector3 shore, Vector3 deck)
+        {
+            StopCoroutine(_boardingWait);
+            _boardingWait = null;
+            SetWalking(true);
+            yield return MoveTo(aisle);
+            for (int i = access.Length - 1; i >= 0; i--)
+                yield return MoveTo(access[i]);
+
+            yield return MoveTo(shore);
+            yield return MoveTo(deck);
+            IsAshore = false;
+        }
+
+
+        private IEnumerator WaitOnShore(Vector3 home, Func<bool> isWaiting, Vector2? pauseRange = null)
+        {
+            Vector2 delay = pauseRange ?? new Vector2(1.5f, 4f);
+            while (isWaiting())
+            {
+                SetWalking(false);
+                double nextWalk = _wave.ElapsedSeconds + UnityEngine.Random.Range(delay.x, delay.y);
+                while (isWaiting() && _wave.ElapsedSeconds < nextWalk)
+                    yield return null;
+
+                if (!isWaiting())
                     break;
 
                 Vector2 offset = UnityEngine.Random.insideUnitCircle * ShoreWaitingArea.WanderRadius;
@@ -182,7 +295,6 @@ namespace ResortEmpire.Waves
             while (_servicePoint == null)
             {
                 bool paused = _wave.State == WaveState.WavePaused;
-                Animator.speed = _wave.SimulationSpeed;
                 if (!paused)
                 {
                     bool moving = !IsAtQueueSlot;
@@ -214,7 +326,6 @@ namespace ResortEmpire.Waves
             while ((destination - transform.position).sqrMagnitude > 0.0001f)
             {
                 bool paused = _wave.State == WaveState.WavePaused;
-                Animator.speed = _wave.SimulationSpeed;
                 if (!paused)
                     StepTowards(destination, speedMultiplier);
 
