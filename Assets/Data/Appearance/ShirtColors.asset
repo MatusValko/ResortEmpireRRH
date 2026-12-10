@@ -1,0 +1,64 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 59482156c446b274788736d781df9a4d, type: 3}
+  m_Name: ShirtColors
+  m_EditorClassIdentifier: ResortEmpire.Runtime::ResortEmpire.Appearance.ColorTraitPool
+  Categories:
+  - Id: common
+    Name: Common
+    Weight: 60
+  - Id: rare
+    Name: Rare
+    Weight: 30
+  - Id: exotic
+    Name: Exotic
+    Weight: 10
+  Items:
+  - Id: white
+    Category: common
+    Value: {r: 0.9490196, g: 0.9490196, b: 0.9490196, a: 1}
+  - Id: sky
+    Category: rare
+    Value: {r: 0.30980393, g: 0.6392157, b: 0.8784314, a: 1}
+  - Id: red
+    Category: rare
+    Value: {r: 0.8509804, g: 0.26666668, b: 0.23529412, a: 1}
+  - Id: yellow
+    Category: rare
+    Value: {r: 0.9490196, g: 0.76862746, b: 0.23921569, a: 1}
+  - Id: green
+    Category: rare
+    Value: {r: 0.3019608, g: 0.7019608, b: 0.41960785, a: 1}
+  - Id: orange
+    Category: rare
+    Value: {r: 0.9411765, g: 0.49803922, b: 0.18039216, a: 1}
+  - Id: purple
+    Category: exotic
+    Value: {r: 0.5411765, g: 0.35686275, b: 0.7882353, a: 1}
+  - Id: pink
+    Category: exotic
+    Value: {r: 0.93333334, g: 0.49803922, b: 0.6901961, a: 1}
+  - Id: teal
+    Category: exotic
+    Value: {r: 0.16470589, g: 0.6392157, b: 0.6039216, a: 1}
+  - Id: black
+    Category: common
+    Value: {r: 0.16470589, g: 0.16470589, b: 0.18039216, a: 1}
+  - Id: gold
+    Category: exotic
+    Value: {r: 0.7882353, g: 0.63529414, b: 0.15294118, a: 1}
+  - Id: neon_lime
+    Category: exotic
+    Value: {r: 0.7137255, g: 0.9490196, b: 0.22745098, a: 1}
+  - Id: neon_pink
+    Category: exotic
+    Value: {r: 1, g: 0.24705882, b: 0.6431373, a: 1}
