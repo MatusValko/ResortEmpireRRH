@@ -7089,6 +7089,7 @@ MonoBehaviour:
   - {fileID: 1382926579}
   - {fileID: 231537544}
   - {fileID: 1368951723}
+  Workers: {fileID: 1100161868}
 --- !u!4 &581217409
 Transform:
   m_ObjectHideFlags: 0

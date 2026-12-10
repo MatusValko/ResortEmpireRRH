@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 
 using NUnit.Framework;
+using ResortEmpire.Buildings;
 using ResortEmpire.Requests;
 using ResortEmpire.Services;
 using ResortEmpire.Waves;
@@ -283,6 +284,92 @@ namespace ResortEmpire.Tests
             _arrivals.Tick();
             Assert.That(_created, Is.Empty);
             Assert.That(_arrivals.TotalGenerated, Is.Zero);
+        }
+
+
+        [TestCase(2, true)]
+        [TestCase(2, false)]
+        [TestCase(1, true)]
+        public void SuddenRushUsesActiveWaveTimeAndChecksTheCurrentVacancyOnce(int waveNumber, bool vacancyAtStart)
+        {
+            GameObject host = new("SuddenRushTest");
+            try
+            {
+                const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+                SerializedObject catalogSettings = new(_catalog);
+                catalogSettings.FindProperty("SuddenRushStartSeconds").floatValue = 48f;
+                catalogSettings.FindProperty("SuddenRushRequestCount").intValue = 7;
+                catalogSettings.FindProperty("SuddenRushDurationSeconds").floatValue = 11f;
+                catalogSettings.ApplyModifiedPropertiesWithoutUndo();
+
+                WaveControllerBehaviour waves = host.AddComponent<WaveControllerBehaviour>();
+                SerializedObject waveSettings = new(waves);
+                waveSettings.FindProperty("Catalog").objectReferenceValue = _catalog;
+                waveSettings.FindProperty("StartFromWave").intValue = waveNumber;
+                waveSettings.ApplyModifiedPropertiesWithoutUndo();
+                typeof(WaveControllerBehaviour).GetMethod("Awake", privateInstance).Invoke(waves, null);
+
+                WorkersManagers workers = host.AddComponent<WorkersManagers>();
+                GameObject first = new("First building");
+                first.transform.SetParent(host.transform);
+                ServiceDestination rooms = first.AddComponent<ServiceDestination>();
+                ServiceBuildingBehaviour firstBuilding = first.AddComponent<ServiceBuildingBehaviour>();
+                firstBuilding.workerPoint = first.transform;
+
+                GameObject second = new("Second building");
+                second.transform.SetParent(host.transform);
+                ServiceDestination food = second.AddComponent<ServiceDestination>();
+                ServiceBuildingBehaviour secondBuilding = second.AddComponent<ServiceBuildingBehaviour>();
+                secondBuilding.workerPoint = second.transform;
+                secondBuilding.HasWorker = true;
+                typeof(WorkersManagers).GetField("buildings", privateInstance).SetValue(workers, new[] { first, second });
+
+                RequestArrivalsBehaviour behaviour = host.AddComponent<RequestArrivalsBehaviour>();
+                SerializedObject settings = new(behaviour);
+                settings.FindProperty("Waves").objectReferenceValue = waves;
+                settings.FindProperty("Workers").objectReferenceValue = workers;
+                SerializedProperty destinations = settings.FindProperty("Destinations");
+                destinations.arraySize = 2;
+                destinations.GetArrayElementAtIndex(0).objectReferenceValue = rooms;
+                destinations.GetArrayElementAtIndex(1).objectReferenceValue = food;
+                settings.ApplyModifiedPropertiesWithoutUndo();
+                typeof(RequestArrivalsBehaviour).GetMethod("Start", privateInstance).Invoke(behaviour, null);
+                MethodInfo lateUpdate = typeof(RequestArrivalsBehaviour).GetMethod("LateUpdate", privateInstance);
+
+                List<(ServiceBuildingBehaviour Target, int Requests, float Duration)> events = new();
+                behaviour.SuddenRushStarted += (target, requests, duration) => events.Add((target, requests, duration));
+                WaveController wave = waves.Controller;
+                Assert.That(wave.TryStartWave(), Is.True);
+                wave.AdvanceTime(47f);
+                lateUpdate.Invoke(behaviour, null);
+                Assert.That(events, Is.Empty);
+
+                Assert.That(wave.TryPause(), Is.True);
+                wave.AdvanceTime(20f);
+                lateUpdate.Invoke(behaviour, null);
+                Assert.That(events, Is.Empty);
+
+                firstBuilding.HasWorker = true;
+                secondBuilding.HasWorker = !vacancyAtStart;
+                Assert.That(wave.TryResume(), Is.True);
+                Assert.That(wave.TrySetSpeed(2), Is.True);
+                wave.AdvanceTime(0.5f);
+                lateUpdate.Invoke(behaviour, null);
+
+                firstBuilding.HasWorker = false;
+                secondBuilding.HasWorker = true;
+                wave.AdvanceTime(1f);
+                lateUpdate.Invoke(behaviour, null);
+
+                if (waveNumber == 2 && vacancyAtStart)
+                    Assert.That(events, Is.EqualTo(new[] { (secondBuilding, 7, 11f) }));
+                else
+                    Assert.That(events, Is.Empty);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+            }
         }
 
 

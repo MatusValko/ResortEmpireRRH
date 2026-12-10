@@ -1,5 +1,6 @@
 using System;
 
+using ResortEmpire.Buildings;
 using ResortEmpire.Services;
 using ResortEmpire.Waves;
 using UnityEngine;
@@ -14,13 +15,19 @@ namespace ResortEmpire.Requests
 
         [SerializeField] private ServiceDestination[] Destinations = Array.Empty<ServiceDestination>();
 
+        [SerializeField] private WorkersManagers Workers;
+
 
         private WaveController _wave;
+
+        private bool _suddenRushChecked;
 
 
         public RequestArrivals Arrivals { get; private set; }
 
         public RequestQueues Queues { get; private set; }
+
+        public event Action<ServiceBuildingBehaviour, int, float> SuddenRushStarted;
 
 
         private void OnEnable()
@@ -83,6 +90,7 @@ namespace ResortEmpire.Requests
                 return;
             }
 
+            TryStartSuddenRush();
             Arrivals.Tick();
             Queues.DispatchBuildingQueues();
 
@@ -109,8 +117,28 @@ namespace ResortEmpire.Requests
 
         private void OnWaveStarted()
         {
+            _suddenRushChecked = false;
             if (!Queues.TryBeginWave() || !Arrivals.TryBeginWave())
                 DisableWithError("Could not begin arrivals for the selected wave.");
+        }
+
+
+        private void TryStartSuddenRush()
+        {
+            if (_suddenRushChecked || _wave.CurrentWaveNumber != 2 || _wave.State != WaveState.WaveActive)
+                return;
+
+            var rush = Waves.Settings.SuddenRush;
+            if (_wave.ElapsedSeconds < rush.StartSeconds)
+                return;
+
+            _suddenRushChecked = true;
+            ServiceBuildingBehaviour target = Workers != null ? Workers.GetAvailableBuilding() : null;
+            if (target == null)
+                return;
+
+            Debug.Log($"Sudden Rush started at {target.name} ({_wave.ElapsedSeconds:F1}s).", target);
+            SuddenRushStarted?.Invoke(target, rush.RequestCount, rush.DurationSeconds);
         }
 
 

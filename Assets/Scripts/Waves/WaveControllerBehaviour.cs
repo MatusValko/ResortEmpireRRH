@@ -20,6 +20,8 @@ namespace ResortEmpire.Waves
 
         public WaveController Controller { get; private set; }
 
+        internal WaveCatalog Settings => Catalog;
+
 
         private void Awake()
         {

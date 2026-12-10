@@ -9,8 +9,18 @@ namespace ResortEmpire.Waves
     {
         [SerializeField] private WaveDefinition[] Waves = Array.Empty<WaveDefinition>();
 
+        [Header("Sudden Rush (Wave 2)")]
+        [SerializeField, Min(0f)] private float SuddenRushStartSeconds = 45f;
+
+        [SerializeField, Range(1, WaveDefinition.MaxRequestsPerService)] private int SuddenRushRequestCount = 6;
+
+        [SerializeField, Min(0.01f)] private float SuddenRushDurationSeconds = 10f;
+
 
         public const int RequiredWaveCount = 8;
+
+        internal (float StartSeconds, int RequestCount, float DurationSeconds) SuddenRush =>
+            (SuddenRushStartSeconds, SuddenRushRequestCount, SuddenRushDurationSeconds);
 
 
         public WaveDefinition GetWave(int waveNumber)
@@ -49,6 +59,15 @@ namespace ResortEmpire.Waves
 
                     return false;
                 }
+            }
+
+            if (float.IsNaN(SuddenRushStartSeconds) || float.IsInfinity(SuddenRushStartSeconds) || SuddenRushStartSeconds < 0f
+                || SuddenRushRequestCount is < 1 or > WaveDefinition.MaxRequestsPerService
+                || float.IsNaN(SuddenRushDurationSeconds) || float.IsInfinity(SuddenRushDurationSeconds) || SuddenRushDurationSeconds <= 0f)
+            {
+                error = "Sudden Rush requires a finite, non-negative start time, a valid request count, and a finite, positive duration.";
+
+                return false;
             }
 
             error = null;
