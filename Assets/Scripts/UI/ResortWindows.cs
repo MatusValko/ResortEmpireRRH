@@ -64,6 +64,8 @@ namespace ResortEmpire.UI
         public bool CanMoveWorkers => isActiveAndEnabled && _wave != null && !_wave.IsSequenceComplete && !ModalOverlay.activeSelf
             && (_wave.State == WaveState.AwaitingWave || _wave.State == WaveState.WaveActive);
 
+        internal bool IsWindowOpen => ModalOverlay.activeSelf;
+
 
         private void OnEnable()
         {
@@ -92,7 +94,7 @@ namespace ResortEmpire.UI
             if (layout != null && layout.isActiveAndEnabled)
             {
                 EnergyBoostsBehaviour boosts = FindFirstObjectByType<EnergyBoostsBehaviour>();
-                _hud = new ResortHud(layout, this, _wave, Requests, Workers, Economy, boosts, WindowTitle.font);
+                _hud = new ResortHud(layout, this, _wave, Waves.Vip, Requests, Workers, Economy, boosts, WindowTitle.font);
             }
             Subscribe();
         }
@@ -143,6 +145,7 @@ namespace ResortEmpire.UI
             if (ModalOverlay != null)
                 ModalOverlay.SetActive(false);
 
+            Waves?.Vip?.SetPaused(false);
             RestoreWorkerInput();
         }
 
@@ -229,6 +232,7 @@ namespace ResortEmpire.UI
             WindowTitle.text = title;
             WindowText.text = text;
             RefreshButtons();
+            Waves.Vip?.SetPaused(mode == WindowMode.WaveResult);
             ModalOverlay.SetActive(true);
             Canvas.ForceUpdateCanvases();
             WindowScroll.StopMovement();
@@ -317,6 +321,7 @@ namespace ResortEmpire.UI
             _mode = WindowMode.Info;
             _upgradeTarget = null;
             ModalOverlay.SetActive(false);
+            Waves.Vip?.SetPaused(false);
             UpdateWorkerInput();
         }
 

@@ -1,3 +1,4 @@
+using ResortEmpire.Vip;
 using UnityEngine;
 
 namespace ResortEmpire.Waves
@@ -7,6 +8,8 @@ namespace ResortEmpire.Waves
     public sealed class WaveControllerBehaviour : MonoBehaviour
     {
         [SerializeField] private WaveCatalog Catalog;
+
+        [SerializeField] private VipVisitSettings VipSettings;
 
 #if UNITY_EDITOR
         [Header("Play Mode Testing")]
@@ -19,6 +22,8 @@ namespace ResortEmpire.Waves
 
 
         public WaveController Controller { get; private set; }
+
+        internal VipVisit Vip { get; private set; }
 
         internal WaveCatalog Settings => Catalog;
 
@@ -46,12 +51,18 @@ namespace ResortEmpire.Waves
 #else
             Controller = new WaveController(Catalog);
 #endif
+            if (VipSettings != null)
+                Vip = VipSettings.CreateVisit();
         }
 
 
         private void Update()
         {
-            Controller?.AdvanceTime(Time.deltaTime);
+            if (Controller == null)
+                return;
+
+            Controller.AdvanceTime(Time.deltaTime);
+            Vip?.AdvanceTime(Controller.SimulationDeltaSeconds);
         }
 
 

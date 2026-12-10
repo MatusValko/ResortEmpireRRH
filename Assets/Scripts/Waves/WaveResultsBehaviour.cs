@@ -93,7 +93,14 @@ namespace ResortEmpire.Waves
                     _rewardClaimed = true;
                 }
 
-                return _wave.TryConfirmResult();
+                WaveResult result = Result.Value;
+                if (!_wave.TryConfirmResult())
+                    return false;
+
+                if (result.CompletedRequests > 0 && result.Rating >= WaveRating.ThreeStars)
+                    Waves.Vip?.RecordSuccessfulWave();
+
+                return true;
             }
             finally
             {

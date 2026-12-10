@@ -22374,6 +22374,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: ResortEmpire.Runtime::ResortEmpire.Waves.WaveControllerBehaviour
   Catalog: {fileID: 11400000, guid: 620b443c403374c459083d4f947bd762, type: 2}
+  VipSettings: {fileID: 11400000, guid: 76849af58be447c9bd10021f3821adef, type: 2}
   StartFromWave: 2
 --- !u!4 &2038617486
 Transform:

@@ -5,6 +5,7 @@ using ResortEmpire.Buildings;
 using ResortEmpire.Economy;
 using ResortEmpire.Requests;
 using ResortEmpire.Services;
+using ResortEmpire.Vip;
 using ResortEmpire.Waves;
 using TMPro;
 using UnityEngine;
@@ -44,6 +45,7 @@ namespace ResortEmpire.UI
         private readonly LandscapeLayout _layout;
         private readonly ResortWindows _windows;
         private readonly WaveController _wave;
+        private readonly VipVisit _vip;
         private readonly RequestArrivalsBehaviour _requests;
         private readonly WorkersManagers _workers;
         private readonly EconomyBehaviour _economy;
@@ -76,6 +78,15 @@ namespace ResortEmpire.UI
         private readonly bool[] _canHelp;
         private readonly RectTransform _alert;
         private readonly TMP_Text _alertTitle;
+        private readonly Button _vipAccess;
+        private readonly TMP_Text _vipAccessText;
+        private readonly RectTransform _vipCard;
+        private readonly TMP_Text _vipDetails;
+        private readonly Button _vipPrimary;
+        private readonly TMP_Text _vipPrimaryText;
+        private readonly Button _vipSecondary;
+        private readonly TMP_Text _vipSecondaryText;
+        private readonly Button _vipDecline;
 
         private Row _selected;
         private ServiceBuildingBehaviour _rushTarget;
@@ -86,15 +97,18 @@ namespace ResortEmpire.UI
         private bool _waveVisible;
         private float _slide;
         private float _refreshAt;
+        private bool _vipExpanded;
+        private bool _confirmVipFinish;
 
 
-        internal ResortHud(LandscapeLayout layout, ResortWindows windows, WaveController wave,
+        internal ResortHud(LandscapeLayout layout, ResortWindows windows, WaveController wave, VipVisit vip,
             RequestArrivalsBehaviour requests, WorkersManagers workers, EconomyBehaviour economy,
             EnergyBoostsBehaviour boosts, TMP_FontAsset fallbackFont)
         {
             _layout = layout;
             _windows = windows;
             _wave = wave;
+            _vip = vip;
             _requests = requests;
             _workers = workers;
             _economy = economy;
@@ -189,6 +203,24 @@ namespace ResortEmpire.UI
             _alert.gameObject.SetActive(false);
 
             _speedControls = AddSpeedControls(area);
+
+            _vipAccess = Action(area, "VIP Access", "VIP návšteva", Amber, ToggleVipCard, out _vipAccessText);
+            AnchorVip((RectTransform)_vipAccess.transform, 120f, 238f, 54f);
+            _vipCard = Box(area, "VIP Visit Card", Panel, true);
+            AnchorVip(_vipCard, 182f, 420f, 244f);
+            TMP_Text vipTitle = Text(_vipCard, "Heading", "Travel Blogger", 32, 22, TextAlignmentOptions.MidlineLeft);
+            Place(vipTitle.rectTransform, 0.04f, 0.76f, 0.96f, 0.96f);
+            _vipDetails = Text(_vipCard, "Details", string.Empty, 25, 16, TextAlignmentOptions.MidlineLeft);
+            Place(_vipDetails.rectTransform, 0.04f, 0.28f, 0.96f, 0.75f);
+            _vipPrimary = Action(_vipCard, "Primary", "Prijať", Amber, OnVipPrimary, out _vipPrimaryText);
+            Place((RectTransform)_vipPrimary.transform, 0.04f, 0.06f, 0.32f, 0.24f);
+            _vipSecondary = Action(_vipCard, "Secondary", "Neskôr", Surface, OnVipSecondary, out _vipSecondaryText);
+            Place((RectTransform)_vipSecondary.transform, 0.36f, 0.06f, 0.64f, 0.24f);
+            _vipDecline = Action(_vipCard, "Decline", "Odmietnuť", Surface, OnVipDecline, out _);
+            Place((RectTransform)_vipDecline.transform, 0.68f, 0.06f, 0.96f, 0.24f);
+            _vipAccess.gameObject.SetActive(false);
+            _vipCard.gameObject.SetActive(false);
+
             foreach (ServiceStatusView view in UnityEngine.Object.FindObjectsByType<ServiceStatusView>(FindObjectsSortMode.None))
                 InstallMapBadge(view);
 
@@ -236,6 +268,8 @@ namespace ResortEmpire.UI
             if (_wavePanel != null) _wavePanel.gameObject.SetActive(false);
             _speedControls.gameObject.SetActive(false);
             if (_start != null) _start.gameObject.SetActive(true);
+            _vipAccess.gameObject.SetActive(false);
+            _vipCard.gameObject.SetActive(false);
             if (_layout != null && _layout.HudArea != null) _layout.RestoreLegacyFraming();
         }
 
@@ -271,10 +305,112 @@ namespace ResortEmpire.UI
                 return;
 
             _refreshAt = Time.unscaledTime + 0.1f;
+            RefreshVip();
             if (_wave.State == WaveState.WaveActive && _windows.CanMoveWorkers)
                 RefreshAlert();
             if (_waveVisible) RefreshWavePanel();
             if (_selected != null) RefreshSheet();
+        }
+
+
+        private static void AnchorVip(RectTransform rect, float offset, float width, float height)
+        {
+            rect.anchorMin = Vector2.up;
+            rect.anchorMax = Vector2.up;
+            rect.pivot = Vector2.up;
+            rect.anchoredPosition = new Vector2(48f, -offset);
+            rect.sizeDelta = new Vector2(width, height);
+        }
+
+
+        private void RefreshVip()
+        {
+            if (_vip == null)
+                return;
+
+            bool active = _vip.State == VipVisitState.Active;
+            bool available = _vip.HasOffer || active;
+            bool visible = available && _wave.State != WaveState.WavePaused && !_windows.IsWindowOpen;
+            _vipAccess.gameObject.SetActive(visible);
+            _vipCard.gameObject.SetActive(visible && _vipExpanded);
+
+            if (!available)
+            {
+                _vipExpanded = false;
+                _confirmVipFinish = false;
+            }
+
+            if (!visible)
+                return;
+
+            _vipAccessText.text = active ? $"VIP · {Mathf.CeilToInt(_vip.RemainingSeconds)} s" : "VIP návšteva";
+            if (!_vipExpanded)
+                return;
+
+            _vipDecline.gameObject.SetActive(!active);
+            _vipPrimaryText.text = active ? (_confirmVipFinish ? "Potvrdiť" : "Ukončiť") : "Prijať";
+            _vipSecondaryText.text = active ? (_confirmVipFinish ? "Späť" : "Zavrieť") : "Neskôr";
+            if (active)
+            {
+                _vipDetails.text = _confirmVipFinish
+                    ? "Nevybavené požiadavky získajú 0 % kvality. Ukončiť návštevu?"
+                    : $"Zostávajúci čas: {Mathf.CeilToInt(_vip.RemainingSeconds)} s";
+                return;
+            }
+
+            string details = $"Nízka náročnosť · {Mathf.CeilToInt(_vip.DurationSeconds)} s\nOdmena: {_vip.MinimumCoins:N0} – {_vip.MaximumCoins:N0} Coins";
+            foreach (ServiceType service in VipVisit.RequiredServices)
+            {
+                bool ready = Array.Exists(_layout.HudDestinations, destination => destination.Service == service && destination.IsAvailable);
+                details += $"\n{DisplayName(service)}: {(ready ? "Pripravené" : "Chýba budova")}";
+            }
+
+            _vipDetails.text = details;
+        }
+
+
+        private void ToggleVipCard()
+        {
+            _vipExpanded = !_vipExpanded;
+            _confirmVipFinish = false;
+            if (_vipExpanded)
+                CloseBuilding();
+
+            RefreshVip();
+        }
+
+
+        private void OnVipPrimary()
+        {
+            if (_vip.TryAccept())
+                _vipExpanded = false;
+            else if (_confirmVipFinish)
+                _vip.TryFinish();
+            else if (_vip.State == VipVisitState.Active)
+                _confirmVipFinish = true;
+
+            RefreshVip();
+        }
+
+
+        private void OnVipSecondary()
+        {
+            if (_confirmVipFinish)
+                _confirmVipFinish = false;
+            else
+            {
+                _vip.TryDefer();
+                _vipExpanded = false;
+            }
+
+            RefreshVip();
+        }
+
+
+        private void OnVipDecline()
+        {
+            _vip.TryDecline();
+            RefreshVip();
         }
 
 
