@@ -1,0 +1,37 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5471ec743f5914e40b3afcd2e9c12045, type: 3}
+  m_Name: GuestAppearance
+  m_EditorClassIdentifier: ResortEmpire.Runtime::ResortEmpire.Appearance.AppearanceProfile
+  NpcKind: Guest
+  Enabled: 1
+  SeedMode: 0
+  MasterSeed: 12345
+  Slots:
+  - Id: hair_shape
+    Target: 0
+    Pool: {fileID: 11400000, guid: addf938d40aa7754e9ac20f99ccb70b9, type: 2}
+  - Id: hair_color
+    Target: 1
+    Pool: {fileID: 11400000, guid: 57a80de89be4dd54694e5bd6fff10101, type: 2}
+  - Id: legwear
+    Target: 4
+    Pool: {fileID: 11400000, guid: 6e8483b5a7ab4f44697da5ce241697b1, type: 2}
+  - Id: shirt_color
+    Target: 2
+    Pool: {fileID: 11400000, guid: ce5647ac62092924a9b957cb57a12a8b, type: 2}
+  - Id: pants_color
+    Target: 3
+    Pool: {fileID: 11400000, guid: 05cfeda91a46cdd4bac4c1460f840341, type: 2}
+  HeadBoneName: spine.006
+  BodyRendererName: Body
+  BuiltInHairRendererName: Hiar

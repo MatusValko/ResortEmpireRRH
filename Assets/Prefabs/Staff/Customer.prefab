@@ -10,6 +10,7 @@ GameObject:
   m_Component:
   - component: {fileID: 4161761749526800352}
   - component: {fileID: 291459105692321852}
+  - component: {fileID: 3278383726795367505}
   m_Layer: 0
   m_Name: Customer
   m_TagString: Untagged
@@ -48,6 +49,23 @@ MonoBehaviour:
   Animator: {fileID: 8127259128816320731}
   MoveSpeed: 2
   RotationSpeed: 720
+--- !u!114 &3278383726795367505
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6487371898839612068}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e8fb9c2379fe7d441877cc7b5bc32048, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: ResortEmpire.Runtime::ResortEmpire.Appearance.NpcAppearance
+  Profile: {fileID: 11400000, guid: 668dc4d7fb7ba9f40b12f83a69448c79, type: 2}
+  GenerateOnSpawn: 1
+  UseFixedSeed: 0
+  FixedSeed: 0
+  CurrentAppearance: 
 --- !u!1001 &5855493742251536760
 PrefabInstance:
   m_ObjectHideFlags: 0

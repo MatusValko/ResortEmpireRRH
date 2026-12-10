@@ -1,0 +1,55 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3441fa976d51afe4d91c9f1a9eae8594, type: 3}
+  m_Name: HairShapes
+  m_EditorClassIdentifier: ResortEmpire.Runtime::ResortEmpire.Appearance.PrefabTraitPool
+  Categories:
+  - Id: common
+    Name: Common
+    Weight: 60
+  - Id: rare
+    Name: Rare
+    Weight: 30
+  - Id: exotic
+    Name: Exotic
+    Weight: 10
+  Items:
+  - Id: classic
+    Category: common
+    Value: {fileID: 9096577336706344442, guid: 4384bef72b88b944dbce04903f7e221e, type: 3}
+  - Id: short
+    Category: common
+    Value: {fileID: 8249011943536443419, guid: 2848cfa5c45d4a44886cb32288734d5a, type: 3}
+  - Id: buzz
+    Category: common
+    Value: {fileID: 3174583603331380941, guid: e4024f2aefb251044b09ddb40b969e2d, type: 3}
+  - Id: long
+    Category: rare
+    Value: {fileID: 7726996480056387708, guid: a7447b8eff6c19e46b60231d9f15275d, type: 3}
+  - Id: bun
+    Category: rare
+    Value: {fileID: 3571142913877589999, guid: ff7e2f513f253e74ab31209b99df5620, type: 3}
+  - Id: ponytail
+    Category: rare
+    Value: {fileID: 575090427766864139, guid: 8b1cbe8263c1dcd48a951e66982299d9, type: 3}
+  - Id: bald
+    Category: rare
+    Value: {fileID: 0}
+  - Id: spiky
+    Category: exotic
+    Value: {fileID: 5300839923541322787, guid: 40b6a2ee224c1ec4c8e6689ef3c50a44, type: 3}
+  - Id: mohawk
+    Category: exotic
+    Value: {fileID: 8790912471451157491, guid: 0de6c1b2caa88ce40963010c0df0ad20, type: 3}
+  - Id: afro
+    Category: exotic
+    Value: {fileID: 7522549754182251645, guid: 879c430a9c2edbc469371d92db53fad8, type: 3}
