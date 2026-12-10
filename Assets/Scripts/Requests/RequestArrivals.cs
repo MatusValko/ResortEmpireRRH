@@ -15,11 +15,23 @@ namespace ResortEmpire.Requests
 
         private readonly Func<int, int> _chooseIndex;
 
-        private readonly int[] _planned = new int[Services.Length];
+        private readonly int[] _basePlanned = new int[Services.Length];
 
-        private readonly int[] _generated = new int[Services.Length];
+        private readonly int[] _baseGenerated = new int[Services.Length];
 
         private double _duration;
+
+        private long _baseTotal;
+
+        private int _rushServiceIndex;
+
+        private int _rushCount;
+
+        private int _rushGenerated;
+
+        private double _rushStart;
+
+        private double _rushDuration;
 
         private double _lastTime;
 
@@ -71,9 +83,12 @@ namespace ResortEmpire.Requests
                 total += planned[i];
             }
 
-            Array.Copy(planned, _planned, planned.Length);
-            Array.Clear(_generated, 0, _generated.Length);
+            Array.Copy(planned, _basePlanned, planned.Length);
+            Array.Clear(_baseGenerated, 0, _baseGenerated.Length);
             _duration = definition.ArrivalDurationSeconds;
+            _baseTotal = total;
+            _rushCount = 0;
+            _rushGenerated = 0;
             _lastTime = 0;
             WaveNumber = _wave.CurrentWaveNumber;
             TotalPlanned = total;
@@ -90,7 +105,7 @@ namespace ResortEmpire.Requests
             if (index < 0)
                 throw new ArgumentOutOfRangeException(nameof(service));
 
-            return _planned[index];
+            return _basePlanned[index] + (index == _rushServiceIndex ? _rushCount : 0);
         }
 
 
@@ -100,11 +115,30 @@ namespace ResortEmpire.Requests
             if (index < 0)
                 throw new ArgumentOutOfRangeException(nameof(service));
 
-            return _generated[index];
+            return _baseGenerated[index] + (index == _rushServiceIndex ? _rushGenerated : 0);
         }
 
 
-        public void Tick()
+        internal bool TryScheduleRush(ServiceType service, int count, float duration)
+        {
+            int index = Array.IndexOf(Services, service);
+            if (_isUpdating || ArrivalsComplete || !IsActiveWave() || _rushCount != 0 || index < 0
+                || count is < 1 or > WaveDefinition.MaxRequestsPerService
+                || _basePlanned[index] + count > WaveDefinition.MaxRequestsPerService
+                || !float.IsFinite(duration) || duration <= 0f || !_isAvailable(service))
+                return false;
+
+            _rushServiceIndex = index;
+            _rushCount = count;
+            _rushStart = _wave.ElapsedSeconds;
+            _rushDuration = duration;
+            TotalPlanned += count;
+
+            return true;
+        }
+
+
+        public void Tick(bool waitingForRush = false)
         {
             if (_isUpdating || ArrivalsComplete || !IsActiveWave())
                 return;
@@ -117,21 +151,34 @@ namespace ResortEmpire.Requests
             _isUpdating = true;
             try
             {
-                double limit = Math.Min(elapsed, _duration);
                 while (IsActiveWave() && TotalGenerated < TotalPlanned)
                 {
-                    long next = TotalGenerated + 1;
-                    double nextTime = next == TotalPlanned ? _duration : _duration * next / TotalPlanned;
-                    if (nextTime > limit)
+                    long baseNext = TotalGenerated - _rushGenerated + 1;
+                    double baseTime = baseNext <= _baseTotal ? _duration * baseNext / _baseTotal : double.PositiveInfinity;
+                    double rushTime = _rushGenerated < _rushCount
+                        ? _rushStart + _rushDuration * (_rushGenerated + 1) / _rushCount
+                        : double.PositiveInfinity;
+                    double nextTime = Math.Min(baseTime, rushTime);
+                    if (nextTime > elapsed)
                         break;
 
-                    int nextService = ChooseService();
-                    _generated[nextService]++;
-                    TotalGenerated = next;
+                    int nextService;
+                    if (baseTime <= rushTime)
+                    {
+                        nextService = ChooseService();
+                        _baseGenerated[nextService]++;
+                    }
+                    else
+                    {
+                        nextService = _rushServiceIndex;
+                        _rushGenerated++;
+                    }
+
+                    TotalGenerated++;
                     RequestCreated?.Invoke(new RequestArrival(++_lastRequestId, WaveNumber, Services[nextService], nextTime));
                 }
 
-                if (IsActiveWave() && elapsed >= _duration && TotalGenerated == TotalPlanned)
+                if (!waitingForRush && IsActiveWave() && elapsed >= _duration && TotalGenerated == TotalPlanned)
                 {
                     ArrivalsComplete = true;
                     ArrivalsFinished?.Invoke();
@@ -150,7 +197,7 @@ namespace ResortEmpire.Requests
             int count = 0;
             for (int i = 0; i < Services.Length; i++)
             {
-                if (_generated[i] < _planned[i])
+                if (_baseGenerated[i] < _basePlanned[i])
                     eligible[count++] = i;
             }
 

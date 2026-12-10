@@ -132,6 +132,52 @@ namespace ResortEmpire.Tests
 
 
         [Test]
+        public void RushAddsItsOwnScheduleAndKeepsArrivalsOpenPastTheBaseWindow()
+        {
+            StartWave();
+            Step(85f);
+            Assert.That(_arrivals.TryScheduleRush(ServiceType.Drinks, 2, 10f), Is.True);
+            Assert.That(_arrivals.TryScheduleRush(ServiceType.Drinks, 2, 10f), Is.False);
+            Assert.That(_arrivals.TotalPlanned, Is.EqualTo(8));
+            Assert.That(_arrivals.GetPlannedCount(ServiceType.Drinks), Is.EqualTo(2));
+
+            Step(5f);
+            Assert.That(_arrivals.ArrivalsComplete, Is.False);
+            Assert.That(_arrivals.GetGeneratedCount(ServiceType.Drinks), Is.EqualTo(1));
+            Assert.That(_wave.TryPause(), Is.True);
+            Step(20f);
+            Assert.That(_arrivals.GetGeneratedCount(ServiceType.Drinks), Is.EqualTo(1));
+            Assert.That(_wave.TryResume(), Is.True);
+            Step(5f);
+
+            Assert.That(_created.Where(request => request.Service != ServiceType.Drinks)
+                .Select(request => request.ScheduledTimeSeconds), Is.EqualTo(new[] { 15d, 30d, 45d, 60d, 75d, 90d }));
+            Assert.That(_created.Where(request => request.Service == ServiceType.Drinks)
+                .Select(request => request.ScheduledTimeSeconds), Is.EqualTo(new[] { 90d, 95d }));
+            Assert.That(_created.Select(request => request.Id), Is.EqualTo(Enumerable.Range(1, 8).Select(id => (long)id)));
+            Assert.That(_arrivals.ArrivalsComplete, Is.True);
+            Assert.That(_finished, Is.EqualTo(1));
+        }
+
+
+        [Test]
+        public void RushRespectsTheCombinedLimitWithoutChangingThePlanOnRejection()
+        {
+            int limit = WaveDefinition.MaxRequestsPerService;
+            ConfigureFirstWave(90f, limit - 1, 0);
+            StartWave();
+
+            Assert.That(_arrivals.TryScheduleRush(ServiceType.Rooms, 2, 10f), Is.False);
+            Assert.That(_arrivals.GetPlannedCount(ServiceType.Rooms), Is.EqualTo(limit - 1));
+            Assert.That(_arrivals.TotalPlanned, Is.EqualTo(limit - 1));
+
+            Assert.That(_arrivals.TryScheduleRush(ServiceType.Rooms, 1, 10f), Is.True);
+            Assert.That(_arrivals.GetPlannedCount(ServiceType.Rooms), Is.EqualTo(limit));
+            Assert.That(_arrivals.TotalPlanned, Is.EqualTo(limit));
+        }
+
+
+        [Test]
         public void UsesConfiguredDurationAndHandlesFractionalIntervals()
         {
             ConfigureFirstWave(10f, 3, 0);
@@ -322,6 +368,7 @@ namespace ResortEmpire.Tests
                 ServiceBuildingBehaviour secondBuilding = second.AddComponent<ServiceBuildingBehaviour>();
                 secondBuilding.workerPoint = second.transform;
                 secondBuilding.HasWorker = true;
+                typeof(ServiceBuildingBehaviour).GetField("_destination", privateInstance).SetValue(secondBuilding, food);
                 typeof(WorkersManagers).GetField("buildings", privateInstance).SetValue(workers, new[] { first, second });
 
                 RequestArrivalsBehaviour behaviour = host.AddComponent<RequestArrivalsBehaviour>();

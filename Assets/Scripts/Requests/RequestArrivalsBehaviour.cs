@@ -91,7 +91,7 @@ namespace ResortEmpire.Requests
             }
 
             TryStartSuddenRush();
-            Arrivals.Tick();
+            Arrivals.Tick(waitingForRush: _wave.CurrentWaveNumber == 2 && !_suddenRushChecked);
             Queues.DispatchBuildingQueues();
 
             if (_wave.State == WaveState.WaveActive)
@@ -133,9 +133,29 @@ namespace ResortEmpire.Requests
                 return;
 
             _suddenRushChecked = true;
-            ServiceBuildingBehaviour target = Workers != null ? Workers.GetAvailableBuilding() : null;
+            if (Workers == null)
+            {
+                Debug.LogWarning("Sudden Rush skipped: Workers is not assigned on RequestArrivalsBehaviour.", this);
+                return;
+            }
+
+            ServiceBuildingBehaviour target = Workers.GetAvailableBuilding();
             if (target == null)
                 return;
+
+            if (target.Destination == null)
+            {
+                Debug.LogWarning($"Sudden Rush skipped: '{target.name}' has no service destination.", target);
+                return;
+            }
+
+            ServiceType service = target.Destination.Service;
+            if (!Arrivals.TryScheduleRush(service, rush.RequestCount, rush.DurationSeconds))
+            {
+                Debug.LogWarning($"Sudden Rush skipped at '{target.name}': could not schedule {rush.RequestCount} extra "
+                    + $"{service} requests over {rush.DurationSeconds:g}s (per-service limit: {WaveDefinition.MaxRequestsPerService}).", target);
+                return;
+            }
 
             Debug.Log($"Sudden Rush started at {target.name} ({_wave.ElapsedSeconds:F1}s).", target);
             SuddenRushStarted?.Invoke(target, rush.RequestCount, rush.DurationSeconds);

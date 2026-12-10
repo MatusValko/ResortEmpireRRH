@@ -502,12 +502,14 @@ namespace ResortEmpire.Waves
         {
             yield return SailToDock();
 
-            int total = (int)_arrivals.TotalPlanned;
-            StartCoroutine(UnloadGuests(total));
-            while (_boarded < total)
+            StartCoroutine(UnloadGuests());
+            while (!_arrivals.ArrivalsComplete || _boarded < _arrivals.TotalPlanned)
             {
-                while (!CanBoardGroup())
+                if (!CanBoardGroup())
+                {
                     yield return null;
+                    continue;
+                }
 
                 _boardingGroup = true;
                 // Let anyone already on the ramp finish disembarking before boarding starts.
@@ -539,12 +541,18 @@ namespace ResortEmpire.Waves
         }
 
 
-        private IEnumerator UnloadGuests(int total)
+        private IEnumerator UnloadGuests()
         {
             _waitingArea.Generate(MaxWaitingGuests, _boardingPath[^1].x + QueueBypassOffset);
             Vector3? shoreAccess = _shorePath != null ? ProjectOntoPath(_shorePath, Shore.position) : null;
-            while (_spawned < total)
+            while (!_arrivals.ArrivalsComplete || _spawned < _arrivals.TotalPlanned)
             {
+                if (_spawned == _arrivals.TotalPlanned)
+                {
+                    yield return null;
+                    continue;
+                }
+
                 RequestArrival request = default;
                 ShoreWaitingArea.Spot spot = null;
                 bool direct = false;
@@ -569,7 +577,7 @@ namespace ResortEmpire.Waves
 
                 lastCustomer.Begin(_wave, Shore.position, shoreAccess, spot, OnCustomerAshore, OnCustomerReady);
 
-                if (_spawned == total)
+                if (_arrivals.ArrivalsComplete && _spawned == _arrivals.TotalPlanned)
                     break;
 
                 float interval = 0f;
