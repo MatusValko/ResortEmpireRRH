@@ -68,8 +68,21 @@ namespace ResortEmpire.UI
         private readonly TMP_Text _upgradeText;
         private readonly Transform _start;
         private readonly RectTransform _arrivalProgress;
+        private readonly OverloadAlerts _overloadAlerts;
+        private readonly bool[] _overloaded;
+        private readonly bool[] _canHelp;
+        private readonly RectTransform _alert;
+        private readonly TMP_Text _alertTitle;
+        private readonly TMP_Text _alertMessage;
+        private readonly Button _alertMove;
+        private readonly TMP_Text _alertMoveText;
+        private readonly Button _alertBoost;
+        private readonly TMP_Text _alertBoostText;
 
         private Row _selected;
+        private ServiceBuildingBehaviour _rushTarget;
+        private ServiceBuildingBehaviour _alertTarget;
+        private bool _choosingAlertWorker;
         private bool _enabled;
         private bool _waveVisible;
         private float _slide;
@@ -162,6 +175,27 @@ namespace ResortEmpire.UI
                 label.fontSizeMax *= scale;
             }
 
+            _overloadAlerts = new OverloadAlerts(_rows.Count);
+            _overloaded = new bool[_rows.Count];
+            _canHelp = new bool[_rows.Count];
+            _alert = Box(area, "Wave Notification", Surface, true);
+            _alert.anchorMin = Vector2.zero;
+            _alert.anchorMax = Vector2.zero;
+            _alert.pivot = Vector2.zero;
+            _alert.anchoredPosition = new Vector2(18f, 18f);
+            _alertTitle = Text(_alert, "Title", string.Empty, 32, 18, TextAlignmentOptions.MidlineLeft);
+            Place(_alertTitle.rectTransform, 0.04f, 0.66f, 0.96f, 0.95f);
+            _alertMessage = Text(_alert, "Message", string.Empty, 24, 15, TextAlignmentOptions.MidlineLeft);
+            _alertMessage.color = Muted;
+            Place(_alertMessage.rectTransform, 0.04f, 0.40f, 0.96f, 0.66f);
+            _alertMove = Action(_alert, "Move Worker", "Presunúť pracovníka", Panel, ToggleAlertWorkerSelection, out _alertMoveText);
+            Place((RectTransform)_alertMove.transform, 0.04f, 0.08f, 0.46f, 0.36f);
+            _alertBoost = Action(_alert, "Boost", "Zrýchliť", Amber, UseAlertBoost, out _alertBoostText);
+            Place((RectTransform)_alertBoost.transform, 0.48f, 0.08f, 0.73f, 0.36f);
+            Button ignore = Action(_alert, "Ignore", "Ignorovať", Track, DismissAlert, out _);
+            Place((RectTransform)ignore.transform, 0.75f, 0.08f, 0.96f, 0.36f);
+            _alert.gameObject.SetActive(false);
+
             _speedControls = AddSpeedControls(area);
             foreach (ServiceStatusView view in UnityEngine.Object.FindObjectsByType<ServiceStatusView>(FindObjectsSortMode.None))
                 InstallMapBadge(view);
@@ -193,10 +227,15 @@ namespace ResortEmpire.UI
 
             if (enabled)
             {
+                _requests.SuddenRushStarted += OnSuddenRushStarted;
+                _wave.WaveStarted += OnWaveStarted;
                 _layout.SetWavePanelProgress(_slide);
                 return;
             }
 
+            _requests.SuddenRushStarted -= OnSuddenRushStarted;
+            _wave.WaveStarted -= OnWaveStarted;
+            _alert.gameObject.SetActive(false);
             if (_sheet != null) CloseBuilding();
             if (_wavePanel != null) _wavePanel.gameObject.SetActive(false);
             _speedControls.gameObject.SetActive(false);
@@ -228,13 +267,121 @@ namespace ResortEmpire.UI
                 RefreshSpeedControls();
 
             _layout.SetWavePanelProgress(reveal);
+            _alert.sizeDelta = new Vector2(Mathf.Clamp(_layout.HudArea.rect.width - width - 36f, 0f, 620f), 154f);
+            if (_wave.State != WaveState.WaveActive || !_windows.CanMoveWorkers)
+                _alert.gameObject.SetActive(false);
 
             if (Time.unscaledTime < _refreshAt)
                 return;
 
             _refreshAt = Time.unscaledTime + 0.1f;
+            if (_wave.State == WaveState.WaveActive && _windows.CanMoveWorkers)
+                RefreshAlert();
             if (_waveVisible) RefreshWavePanel();
             if (_selected != null) RefreshSheet();
+        }
+
+
+        private void OnWaveStarted()
+        {
+            _rushTarget = null;
+            _alertTarget = null;
+            _choosingAlertWorker = false;
+            _overloadAlerts.Reset();
+            _refreshAt = 0f;
+        }
+
+
+        private void OnSuddenRushStarted(ServiceBuildingBehaviour target, int requestCount, float duration)
+        {
+            _rushTarget = target;
+            _choosingAlertWorker = false;
+            _refreshAt = 0f;
+        }
+
+
+        private void RefreshAlert()
+        {
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                ServiceBuildingBehaviour building = _rows[i].Building;
+                _overloaded[i] = _boosts != null && _boosts.IsOverloaded(building);
+                _canHelp[i] = _overloaded[i] && (CanMoveWorkerToAlert(building) || CanUseBoost(_boosts.GetOffer(building)));
+            }
+
+            int current = _overloadAlerts.Refresh(_overloaded, _canHelp);
+            bool isRush = _rushTarget != null;
+            ServiceBuildingBehaviour target = isRush ? _rushTarget : current >= 0 ? _rows[current].Building : null;
+            bool canMove = target != null && CanMoveWorkerToAlert(target);
+            if (target != _alertTarget || !canMove)
+                _choosingAlertWorker = false;
+
+            _alertTarget = target;
+            _alert.gameObject.SetActive(target != null);
+            if (target == null)
+                return;
+
+            string location = AlertLocation(target.Destination.Service);
+            _alertTitle.text = isRush ? $"Náhly nával {location}!" : $"Rad {location} sa predlžuje";
+            _alertMessage.text = _choosingAlertWorker ? "Vyberte pracovníka pri inej budove."
+                : isRush ? "Prichádzajú ďalší hostia." : "Hostia čakajú na obsluhu.";
+            _alertMove.interactable = canMove;
+            _alertMoveText.text = _choosingAlertWorker ? "Späť" : "Presunúť pracovníka";
+            BoostOffer offer = _boosts != null ? _boosts.GetOffer(target) : BoostOffer.None;
+            _alertBoost.interactable = CanUseBoost(offer);
+            _alertBoostText.text = BoostCaption(offer, target, "Zrýchliť");
+        }
+
+
+        private bool CanMoveWorkerToAlert(ServiceBuildingBehaviour target)
+        {
+            return _workers.CanAssignWorker(target) && _rows.Exists(row => IsAlertDonor(row.Building, target));
+        }
+
+
+        private static bool IsAlertDonor(ServiceBuildingBehaviour building, ServiceBuildingBehaviour target)
+        {
+            return building != target && building.Destination.IsAvailable
+                && building.assignedWorker != null && building.assignedWorker.isActiveAndEnabled;
+        }
+
+
+        private void ToggleAlertWorkerSelection()
+        {
+            if (!_windows.CanMoveWorkers || !CanMoveWorkerToAlert(_alertTarget))
+                return;
+
+            _workers.CancelWorkerAssignment();
+            _choosingAlertWorker = !_choosingAlertWorker;
+            _refreshAt = 0f;
+        }
+
+
+        private void UseAlertBoost()
+        {
+            if (!_windows.CanMoveWorkers || _alertTarget == null || _boosts == null)
+                return;
+
+            BoostOffer offer = _boosts.GetOffer(_alertTarget);
+            if (UseBoost(_alertTarget) && offer == BoostOffer.Boost)
+                DismissAlert();
+        }
+
+
+        private void DismissAlert()
+        {
+            if (_alertTarget == null)
+                return;
+
+            if (_rushTarget != null)
+                _rushTarget = null;
+            else
+                _overloadAlerts.DismissCurrent();
+
+            _alertTarget = null;
+            _choosingAlertWorker = false;
+            _alert.gameObject.SetActive(false);
+            _refreshAt = 0f;
         }
 
 
@@ -260,6 +407,12 @@ namespace ResortEmpire.UI
 
         private bool TapBuilding(ServiceBuildingBehaviour building)
         {
+            if (_enabled && _choosingAlertWorker && _windows.CanMoveWorkers)
+            {
+                UseWorkerButton(building);
+                return true;
+            }
+
             if (!_enabled || !_windows.CanOpenPreviews || !building.Destination.IsAvailable)
                 return false;
 
@@ -424,6 +577,14 @@ namespace ResortEmpire.UI
 
         private void RefreshWorkerButton(ServiceBuildingBehaviour building, Button button, TMP_Text label)
         {
+            if (_choosingAlertWorker)
+            {
+                bool donor = IsAlertDonor(building, _alertTarget);
+                button.interactable = _windows.CanMoveWorkers && donor;
+                label.text = donor ? "Presunúť" : "Pracovník";
+                return;
+            }
+
             Worker chosen = _workers.chosenWorker;
             bool selecting = chosen != null;
             bool source = selecting && chosen.assignedBuilding == building;
@@ -436,6 +597,17 @@ namespace ResortEmpire.UI
         private void UseWorkerButton(ServiceBuildingBehaviour building)
         {
             if (!_windows.CanMoveWorkers) return;
+            if (_choosingAlertWorker)
+            {
+                if (IsAlertDonor(building, _alertTarget) && _workers.CanAssignWorker(_alertTarget))
+                {
+                    _workers.TryAssignWorker(_alertTarget, building.assignedWorker);
+                    DismissAlert();
+                }
+
+                return;
+            }
+
             Worker chosen = _workers.chosenWorker;
             if (chosen == null && building.assignedWorker != null)
                 _workers.ChooseWorker(building.assignedWorker);
@@ -466,30 +638,36 @@ namespace ResortEmpire.UI
         {
             BoostOffer offer = _boosts != null ? _boosts.GetOffer(row.Building) : BoostOffer.None;
             row.Boost.gameObject.SetActive(offer != BoostOffer.None);
-            row.Boost.interactable = offer is BoostOffer.Boost or BoostOffer.WatchAd;
-            row.BoostText.text = offer switch
-            {
-                BoostOffer.Boost => $"Zrýchliť · {_boosts.BoostCost}",
-                BoostOffer.WatchAd => $"Reklama +{_boosts.AdEnergy}",
-                BoostOffer.Running => $"{Mathf.CeilToInt(_boosts.GetRemainingSeconds(row.Building))} s",
-                _ => string.Empty
-            };
+            row.Boost.interactable = CanUseBoost(offer);
+            row.BoostText.text = BoostCaption(offer, row.Building, string.Empty);
         }
 
 
-        private void UseBoost(ServiceBuildingBehaviour building)
+        private static bool CanUseBoost(BoostOffer offer) => offer is BoostOffer.Boost or BoostOffer.WatchAd;
+
+
+        private string BoostCaption(BoostOffer offer, ServiceBuildingBehaviour building, string unavailable) => offer switch
         {
-            if (_boosts == null || _wave.State != WaveState.WaveActive) return;
-            switch (_boosts.GetOffer(building))
+            BoostOffer.Boost => $"Zrýchliť · {_boosts.BoostCost}",
+            BoostOffer.WatchAd => $"Reklama +{_boosts.AdEnergy}",
+            BoostOffer.Running => $"{Mathf.CeilToInt(_boosts.GetRemainingSeconds(building))} s",
+            _ => unavailable
+        };
+
+
+        private bool UseBoost(ServiceBuildingBehaviour building)
+        {
+            if (_boosts == null || _wave.State != WaveState.WaveActive)
+                return false;
+
+            bool applied = _boosts.GetOffer(building) switch
             {
-                case BoostOffer.Boost:
-                    _boosts.TryBoost(building);
-                    break;
-                case BoostOffer.WatchAd:
-                    _boosts.TryWatchAd();
-                    break;
-            }
+                BoostOffer.Boost => _boosts.TryBoost(building),
+                BoostOffer.WatchAd => _boosts.TryWatchAd(),
+                _ => false
+            };
             _refreshAt = 0f;
+            return applied;
         }
 
 
@@ -552,6 +730,17 @@ namespace ResortEmpire.UI
             ServiceType.Relax => "Bazén",
             ServiceType.OceanView => "Bungalovy",
             _ => service.ToString()
+        };
+
+
+        private static string AlertLocation(ServiceType service) => service switch
+        {
+            ServiceType.Rooms => "na recepcii",
+            ServiceType.Food => "v reštaurácii",
+            ServiceType.Drinks => "v bare Beach Bar",
+            ServiceType.Relax => "pri bazéne",
+            ServiceType.OceanView => "v bungalovoch",
+            _ => string.Empty
         };
 
 
