@@ -44,6 +44,10 @@ namespace ResortEmpire.UI
 
         [SerializeField] private UnityEngine.UI.Button AreaButton;
 
+        [SerializeField] private VipHudView VipHud;
+
+        [SerializeField] private VipResultView VipComplete;
+
 
         private WaveController _wave;
 
@@ -61,12 +65,12 @@ namespace ResortEmpire.UI
 
 
         public bool CanOpenPreviews => isActiveAndEnabled && _wave != null && _wave.State == WaveState.AwaitingWave
-            && !_wave.IsSequenceComplete && !ModalOverlay.activeSelf;
+            && !_wave.IsSequenceComplete && !IsWindowOpen;
 
-        public bool CanMoveWorkers => isActiveAndEnabled && _wave != null && !_wave.IsSequenceComplete && !ModalOverlay.activeSelf
+        public bool CanMoveWorkers => isActiveAndEnabled && _wave != null && !_wave.IsSequenceComplete && !IsWindowOpen
             && (_wave.State == WaveState.AwaitingWave || _wave.State == WaveState.WaveActive);
 
-        internal bool IsWindowOpen => ModalOverlay.activeSelf;
+        internal bool IsWindowOpen => ModalOverlay.activeSelf || (VipComplete != null && VipComplete.gameObject.activeSelf);
 
 
         private void OnEnable()
@@ -92,11 +96,18 @@ namespace ResortEmpire.UI
             }
 
             _wave = Waves.Controller;
+            if (Waves.Vip != null && (VipHud == null || VipComplete == null))
+                Debug.LogError($"{nameof(ResortWindows)} on '{name}': Assign the VIP views from the scene.", this);
+            if (VipComplete != null)
+                VipComplete.gameObject.SetActive(false);
+
             LandscapeLayout layout = GetComponent<LandscapeLayout>();
             if (layout != null && layout.isActiveAndEnabled)
             {
                 EnergyBoostsBehaviour boosts = FindFirstObjectByType<EnergyBoostsBehaviour>();
-                _hud = new ResortHud(layout, this, _wave, Waves.Vip, Requests, Workers, Economy, boosts, WindowTitle.font);
+                layout.BindVipResultView(VipComplete);
+                _hud = new ResortHud(layout, this, _wave, Waves.Vip, Waves.VipServices, VipHud, Requests, Workers, Economy,
+                    boosts, WindowTitle.font);
             }
             Subscribe();
         }
@@ -145,6 +156,12 @@ namespace ResortEmpire.UI
             if (ModalOverlay != null)
                 ModalOverlay.SetActive(false);
 
+            if (VipComplete != null)
+            {
+                VipComplete.Claim.onClick.RemoveListener(OnVipClaimClicked);
+                VipComplete.gameObject.SetActive(false);
+            }
+
             Waves?.Vip?.SetPaused(false);
             Waves?.SetVipResultOpen(false);
             RestoreWorkerInput();
@@ -174,6 +191,9 @@ namespace ResortEmpire.UI
             ResultPreviewButton.onClick.AddListener(ShowResultPreview);
             AreaButton.onClick.AddListener(ShowNewArea);
             WindowButton.onClick.AddListener(OnWindowButtonClicked);
+            if (VipComplete != null)
+                VipComplete.Claim.onClick.AddListener(OnVipClaimClicked);
+
             SecondaryButton.onClick.AddListener(CloseWindow);
             _wave.StateChanged += OnStateChanged;
             _wave.SequenceCompleted += OnSequenceCompleted;
@@ -204,7 +224,7 @@ namespace ResortEmpire.UI
                 return;
             }
 
-            if (Waves.Vip is { RewardClaimed: false, Result: VipResult vipResult })
+            if (VipComplete != null && Waves.Vip is { RewardClaimed: false, Result: VipResult vipResult })
                 ShowVipResult(Waves.Vip, vipResult);
         }
 
@@ -219,7 +239,7 @@ namespace ResortEmpire.UI
         }
 
 
-        private void ShowVipResult(VipVisit visit, VipResult result)
+        private void ShowVipResult(VipVisit visit, VipResult result, bool failed = false)
         {
             string rating = result.IsPerfectStay ? "Perfect Stay" : $"{result.Stars}/5 hviezdičiek";
             string review = result.Review switch
@@ -249,7 +269,12 @@ namespace ResortEmpire.UI
             if (result.PerfectStayBonusCoins > 0)
                 details.AppendLine($"Perfect Stay: +{result.PerfectStayBonusCoins:N0} Coins");
             details.Append($"Spolu: +{result.TotalCoins:N0} Coins");
-            ShowWindow("Výsledok VIP návštevy", details.ToString(), WindowMode.VipResult);
+            if (failed)
+                details.Append("\n\nOdmenu sa nepodarilo prevziať. Skúste znova.");
+
+            _mode = WindowMode.VipResult;
+            VipComplete.SetContent("Výsledok VIP návštevy", details.ToString());
+            OpenModal(VipComplete.gameObject, VipComplete.Scroll);
         }
 
 
@@ -276,17 +301,23 @@ namespace ResortEmpire.UI
 
         private void ShowWindow(string title, string text, WindowMode mode)
         {
-            _hud?.CloseBuilding();
             _mode = mode;
             WindowTitle.text = title;
             WindowText.text = text;
             RefreshButtons();
+            OpenModal(ModalOverlay, WindowScroll);
+        }
+
+
+        private void OpenModal(GameObject overlay, UnityEngine.UI.ScrollRect scroll)
+        {
+            _hud?.CloseBuilding();
             Waves.Vip?.SetPaused(true);
-            ModalOverlay.SetActive(true);
-            Waves.SetVipResultOpen(mode == WindowMode.VipResult);
+            overlay.SetActive(true);
+            Waves.SetVipResultOpen(_mode == WindowMode.VipResult);
             Canvas.ForceUpdateCanvases();
-            WindowScroll.StopMovement();
-            WindowScroll.verticalNormalizedPosition = 1f;
+            scroll.StopMovement();
+            scroll.verticalNormalizedPosition = 1f;
             UpdateWorkerInput();
         }
 
@@ -297,7 +328,6 @@ namespace ResortEmpire.UI
             WindowButtonText.text = _mode switch
             {
                 WindowMode.WaveResult => "Pokračovať",
-                WindowMode.VipResult => "Prevziať odmenu",
                 WindowMode.Upgrade when upgrade => "Vylepšiť",
                 _ => "Zavrieť"
             };
@@ -345,18 +375,6 @@ namespace ResortEmpire.UI
 
                     break;
 
-                case WindowMode.VipResult:
-                    VipVisit visit = Waves.Vip;
-                    if (visit != null && (visit.RewardClaimed || visit.TryClaimReward(Economy.Wallet)))
-                        CloseWindow();
-                    else if (visit?.Result is VipResult result)
-                    {
-                        ShowVipResult(visit, result);
-                        WindowText.text += "\n\nOdmenu sa nepodarilo prevziať. Skúste znova.";
-                    }
-
-                    break;
-
                 case WindowMode.Upgrade when !_upgradeTarget.IsMaxLevel:
                     // Upgrades happen only between waves
                     if (_wave.State == WaveState.AwaitingWave && _upgradeTarget.TryUpgrade(Economy.Wallet))
@@ -379,11 +397,27 @@ namespace ResortEmpire.UI
         }
 
 
+        private void OnVipClaimClicked()
+        {
+            if (_mode != WindowMode.VipResult || !VipComplete.gameObject.activeSelf)
+                return;
+
+            VipVisit visit = Waves.Vip;
+            if (visit.RewardClaimed || visit.TryClaimReward(Economy.Wallet))
+                CloseWindow();
+            else if (visit.Result is VipResult result)
+                ShowVipResult(visit, result, failed: true);
+        }
+
+
         private void CloseWindow()
         {
             _mode = WindowMode.Info;
             _upgradeTarget = null;
             ModalOverlay.SetActive(false);
+            if (VipComplete != null)
+                VipComplete.gameObject.SetActive(false);
+
             Waves.Vip?.SetPaused(false);
             Waves.SetVipResultOpen(false);
             UpdateWorkerInput();

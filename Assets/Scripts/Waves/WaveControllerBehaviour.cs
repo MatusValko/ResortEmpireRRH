@@ -29,6 +29,8 @@ namespace ResortEmpire.Waves
 
         internal VipVisit Vip { get; private set; }
 
+        internal VipServiceRegistry VipServices { get; private set; }
+
         internal WaveCatalog Settings => Catalog;
 
 
@@ -56,7 +58,10 @@ namespace ResortEmpire.Waves
             Controller = new WaveController(Catalog);
 #endif
             if (VipSettings != null)
+            {
                 Vip = VipSettings.CreateVisit();
+                VipServices = GetComponent<VipServiceRegistry>();
+            }
         }
 
 

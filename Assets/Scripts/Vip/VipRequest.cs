@@ -56,6 +56,18 @@ namespace ResortEmpire.Vip
         }
 
 
+        internal void Reset()
+        {
+            _speedBoostUsed = false;
+            _qualityBoostUsed = false;
+            IsMissingBuilding = false;
+            IsMissingChef = false;
+            QualityCap = 100;
+            RemainingSeconds = 0f;
+            State = VipRequestState.Ready;
+        }
+
+
         internal void SetMaterialsReady(bool ready)
         {
             State = ready ? VipRequestState.Ready : VipRequestState.Missing;

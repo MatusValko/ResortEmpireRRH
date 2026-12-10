@@ -28,7 +28,7 @@ namespace ResortEmpire.Tests
                 ServiceBuildingBehaviour[] buildings = roots
                     .SelectMany(root => root.GetComponentsInChildren<ServiceBuildingBehaviour>(true)).ToArray();
                 Assert.That(buildings.Select(building => building.GetComponent<ServiceDestination>().Service),
-                    Is.EquivalentTo(System.Enum.GetValues(typeof(ServiceType))));
+                    Is.EquivalentTo(WaveDefinition.SupportedServices));
 
                 foreach (ServiceBuildingBehaviour building in buildings)
                 {

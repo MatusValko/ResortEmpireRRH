@@ -11,6 +11,7 @@ using ResortEmpire.UI;
 using ResortEmpire.Vip;
 using ResortEmpire.Waves;
 using TMPro;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -37,6 +38,129 @@ namespace ResortEmpire.Tests
         public IEnumerator SameFrameShowsS4ThenS8AndClaimsEachRewardOnce() => CheckOrder(ResultOrder.SameFrame);
 
 
+        [UnityTest]
+        public IEnumerator StartingWaveDefersTheOpenVipOfferUntilBetweenWaves()
+        {
+            yield return new EnterPlayMode();
+            yield return SceneManager.LoadSceneAsync("Game");
+            yield return null;
+
+            var waves = Object.FindFirstObjectByType<WaveControllerBehaviour>();
+            var windows = Object.FindFirstObjectByType<ResortWindows>();
+            var hud = WindowField<VipHudView>(windows, "VipHud");
+            Button access = hud.transform.Find("VIP Access").GetComponent<Button>();
+            GameObject offer = hud.transform.Find("VIP Visit Card").gameObject;
+            Button start = GameObject.Find("StartWaveButton").GetComponent<Button>();
+            for (int i = 0; i < 3; i++)
+                waves.Vip.RecordSuccessfulWave();
+
+            yield return null;
+            Assert.That(access.gameObject.activeInHierarchy, Is.True);
+            access.onClick.Invoke();
+            Assert.That(offer.activeInHierarchy, Is.True);
+            Assert.That(start.isActiveAndEnabled && start.interactable, Is.True);
+            start.onClick.Invoke();
+
+            Assert.That(waves.Controller.State, Is.EqualTo(WaveState.WaveActive));
+            Assert.That(waves.Vip.State, Is.EqualTo(VipVisitState.Deferred));
+            Assert.That(access.gameObject.activeInHierarchy || offer.activeInHierarchy, Is.False);
+            yield return null;
+            Assert.That(access.gameObject.activeInHierarchy || offer.activeInHierarchy, Is.False);
+
+            CompleteWaveWithOnePaidRequest(waves.Controller);
+            yield return null;
+            Assert.That(access.gameObject.activeInHierarchy, Is.False);
+            WindowField<Button>(windows, "WindowButton").onClick.Invoke();
+            yield return null;
+            Assert.That(waves.Controller.State, Is.EqualTo(WaveState.AwaitingWave));
+            Assert.That(waves.Vip.State, Is.EqualTo(VipVisitState.Deferred));
+            Assert.That(access.gameObject.activeInHierarchy, Is.True);
+            Assert.That(offer.activeInHierarchy, Is.False);
+            access.onClick.Invoke();
+            Assert.That(offer.activeInHierarchy, Is.True);
+        }
+
+
+        [UnityTest]
+        public IEnumerator SecondVisitAppearsInTheSameHudAndPaysItsOwnReward()
+        {
+            yield return new EnterPlayMode();
+            yield return SceneManager.LoadSceneAsync("Game");
+            yield return null;
+
+            var waves = Object.FindFirstObjectByType<WaveControllerBehaviour>();
+            var windows = Object.FindFirstObjectByType<ResortWindows>();
+            var economy = Object.FindFirstObjectByType<EconomyBehaviour>();
+            var visit = waves.Vip;
+            VipResultView complete = WindowField<VipResultView>(windows, "VipComplete");
+            TMP_Text title = WindowField<TMP_Text>(complete, "Title");
+            Button confirm = complete.Claim;
+            GameObject overlay = complete.gameObject;
+            long initialCoins = economy.Wallet.Balance;
+            long totalRewards = 0;
+            Assert.That(waves.VipServices, Is.Not.Null);
+            Assert.That(waves.VipServices.IsRegistered(ServiceType.Relax), Is.False);
+            VipHudView hud = WindowField<VipHudView>(windows, "VipHud");
+            Transform access = hud.transform.Find("VIP Access");
+            Transform offer = hud.transform.Find("VIP Visit Card");
+            Transform board = hud.transform.Find("VIP Request Board");
+            Assert.That(access.gameObject.activeSelf || offer.gameObject.activeSelf || board.gameObject.activeSelf
+                || complete.gameObject.activeSelf, Is.False);
+
+            for (int visitNumber = 0; visitNumber < 2; visitNumber++)
+            {
+                if (visitNumber == 1)
+                {
+                    // Stand in for a VIP-only facility while the ordinary pool is still unavailable.
+                    VipFacility facility = new GameObject("Test VIP pool").AddComponent<VipFacility>();
+                    var facilityData = new SerializedObject(facility);
+                    facilityData.FindProperty("Service").intValue = (int)ServiceType.Relax;
+                    facilityData.ApplyModifiedPropertiesWithoutUndo();
+                    facility.SetUnlocked(true);
+                    var registryData = new SerializedObject(waves.VipServices);
+                    SerializedProperty facilities = registryData.FindProperty("Facilities");
+                    facilities.arraySize = 1;
+                    facilities.GetArrayElementAtIndex(0).objectReferenceValue = facility;
+                    registryData.ApplyModifiedPropertiesWithoutUndo();
+                }
+
+                for (int i = 0; i < 3; i++)
+                    visit.RecordSuccessfulWave();
+                yield return null;
+
+                Assert.That(access.gameObject.activeInHierarchy, Is.True);
+                access.GetComponent<Button>().onClick.Invoke();
+                Assert.That(offer.gameObject.activeInHierarchy, Is.True);
+                offer.Find("Primary").GetComponent<Button>().onClick.Invoke();
+                Assert.That(board.gameObject.activeInHierarchy, Is.True);
+                Transform panel = board.Find("Panel");
+                Assert.That(visit.Requests[0].State, Is.EqualTo(VipRequestState.Ready));
+                Assert.That(visit.Materials, Is.EqualTo(1));
+                Assert.That(visit.Requests[2].IsMissingBuilding, Is.EqualTo(visitNumber == 0));
+
+                if (visitNumber == 1)
+                {
+                    panel.Find("Serve All").GetComponent<Button>().onClick.Invoke();
+                    visit.AdvanceTime(16f);
+                }
+
+                Button finish = panel.Find("Finish").GetComponent<Button>();
+                finish.onClick.Invoke();
+                if (visitNumber == 0)
+                    finish.onClick.Invoke();
+
+                yield return null;
+                AssertWindow(overlay, title, "Výsledok VIP návštevy", confirm);
+                long reward = visit.Result.Value.TotalCoins;
+                Assert.That(reward, Is.EqualTo(visitNumber == 0 ? 2000L : 3000L));
+                ClaimTwice(confirm, economy.Wallet, reward);
+                totalRewards += reward;
+            }
+
+            Assert.That(economy.Wallet.Balance, Is.EqualTo(initialCoins + totalRewards));
+        }
+
+
         [UnityTearDown]
         public IEnumerator ExitGame()
         {
@@ -60,6 +184,8 @@ namespace ResortEmpire.Tests
             TMP_Text title = WindowField<TMP_Text>(windows, "WindowTitle");
             Button confirm = WindowField<Button>(windows, "WindowButton");
             GameObject overlay = WindowField<GameObject>(windows, "ModalOverlay");
+            VipResultView vipComplete = WindowField<VipResultView>(windows, "VipComplete");
+            TMP_Text vipTitle = WindowField<TMP_Text>(vipComplete, "Title");
             long initialCoins = economy.Wallet.Balance;
 
             for (int i = 0; i < 3; i++)
@@ -87,12 +213,12 @@ namespace ResortEmpire.Tests
             if (order == ResultOrder.VipFirst)
             {
                 yield return null;
-                AssertWindow(overlay, title, "Výsledok VIP návštevy", confirm);
+                AssertWindow(vipComplete.gameObject, vipTitle, "Výsledok VIP návštevy", vipComplete.Claim);
                 Assert.That(wave.State, Is.EqualTo(WaveState.WavePaused));
                 double pausedAt = wave.ElapsedSeconds;
                 yield return null;
                 Assert.That(wave.ElapsedSeconds, Is.EqualTo(pausedAt));
-                ClaimTwice(confirm, economy.Wallet, visit.Result.Value.TotalCoins);
+                ClaimTwice(vipComplete.Claim, economy.Wallet, visit.Result.Value.TotalCoins);
                 Assert.That(visit.RewardClaimed, Is.True);
                 Assert.That(wave.State, Is.EqualTo(WaveState.WaveActive));
                 Assert.That(wave.SpeedMultiplier, Is.EqualTo(5));
@@ -121,13 +247,14 @@ namespace ResortEmpire.Tests
                     Assert.That(visit.TryFinish(), Is.True);
 
                 yield return null;
-                AssertWindow(overlay, title, "Výsledok VIP návštevy", confirm);
-                ClaimTwice(confirm, economy.Wallet, visit.Result.Value.TotalCoins);
+                AssertWindow(vipComplete.gameObject, vipTitle, "Výsledok VIP návštevy", vipComplete.Claim);
+                ClaimTwice(vipComplete.Claim, economy.Wallet, visit.Result.Value.TotalCoins);
             }
 
             Assert.That(visit.RewardClaimed, Is.True);
             Assert.That(economy.Wallet.Balance, Is.EqualTo(initialCoins + waveCoins + visit.Result.Value.TotalCoins));
             Assert.That(overlay.activeSelf, Is.False);
+            Assert.That(vipComplete.gameObject.activeSelf, Is.False);
         }
 
 
@@ -171,9 +298,9 @@ namespace ResortEmpire.Tests
         }
 
 
-        private static T WindowField<T>(ResortWindows windows, string name)
+        private static T WindowField<T>(object view, string name)
         {
-            return (T)typeof(ResortWindows).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(windows);
+            return (T)view.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(view);
         }
     }
 }

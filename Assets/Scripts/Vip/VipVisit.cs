@@ -24,6 +24,8 @@ namespace ResortEmpire.Vip
 
         private readonly int _baseCoins;
 
+        private readonly int _startingMaterials;
+
         private readonly int _perfectStayBonusCoins;
 
         private readonly bool _chefAvailable;
@@ -32,7 +34,7 @@ namespace ResortEmpire.Vip
 
         private bool _paused;
 
-        private bool _spending;
+        private bool _walletTransactionInProgress;
 
 
         internal ReadOnlySpan<VipRequest> Requests => _requests;
@@ -75,6 +77,7 @@ namespace ResortEmpire.Vip
 
             _successfulWavesRequired = successfulWavesRequired;
             _baseCoins = baseCoins;
+            _startingMaterials = startingMaterials;
             _perfectStayBonusCoins = perfectStayBonusCoins;
             _chefAvailable = chefAvailable;
             _requestTuning = requestTuning;
@@ -91,13 +94,22 @@ namespace ResortEmpire.Vip
 
         public void RecordSuccessfulWave()
         {
-            if (State != VipVisitState.Unavailable)
+            bool waitingForGuest = State == VipVisitState.Unavailable || (State == VipVisitState.Completed && RewardClaimed);
+            if (!waitingForGuest || _walletTransactionInProgress)
                 return;
 
             if (++_successfulWaves < _successfulWavesRequired)
                 return;
 
             _successfulWaves = 0;
+            RemainingSeconds = 0f;
+            Result = null;
+            RewardClaimed = false;
+            Materials = _startingMaterials;
+            foreach (VipRequest request in _requests)
+                request.Reset();
+
+            RefreshMaterialReadiness();
             State = VipVisitState.Offered;
         }
 
@@ -210,27 +222,27 @@ namespace ResortEmpire.Vip
 
         private bool CanActOn(VipRequest request)
         {
-            return !_paused && !_spending && State == VipVisitState.Active && Array.IndexOf(_requests, request) >= 0;
+            return !_paused && !_walletTransactionInProgress && State == VipVisitState.Active && Array.IndexOf(_requests, request) >= 0;
         }
 
 
         private bool TrySpend(CoinWallet wallet, int amount)
         {
-            _spending = true;
+            _walletTransactionInProgress = true;
             try
             {
                 return wallet != null && wallet.TrySpend(amount);
             }
             finally
             {
-                _spending = false;
+                _walletTransactionInProgress = false;
             }
         }
 
 
         public void AdvanceTime(float simulationDeltaSeconds)
         {
-            if (_paused || _spending || State != VipVisitState.Active || simulationDeltaSeconds <= 0f)
+            if (_paused || _walletTransactionInProgress || State != VipVisitState.Active || simulationDeltaSeconds <= 0f)
                 return;
 
             float visitDelta = Math.Min(RemainingSeconds, simulationDeltaSeconds);
@@ -262,7 +274,7 @@ namespace ResortEmpire.Vip
 
         public bool TryFinish()
         {
-            if (_paused || _spending || State != VipVisitState.Active)
+            if (_paused || _walletTransactionInProgress || State != VipVisitState.Active)
                 return false;
 
             Result = GetResultPreview();
@@ -278,13 +290,21 @@ namespace ResortEmpire.Vip
                 || result.TotalCoins > long.MaxValue - wallet.Balance)
                 return false;
 
-            // BalanceChanged listeners can attempt to claim again before TryAdd returns.
+            // BalanceChanged listeners can call back into the visit before TryAdd returns.
             RewardClaimed = true;
-            if (result.TotalCoins == 0 || wallet.TryAdd(result.TotalCoins))
-                return true;
+            _walletTransactionInProgress = true;
+            try
+            {
+                if (result.TotalCoins == 0 || wallet.TryAdd(result.TotalCoins))
+                    return true;
 
-            RewardClaimed = false;
-            return false;
+                RewardClaimed = false;
+                return false;
+            }
+            finally
+            {
+                _walletTransactionInProgress = false;
+            }
         }
     }
 }

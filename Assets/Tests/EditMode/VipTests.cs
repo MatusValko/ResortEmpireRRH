@@ -330,7 +330,9 @@ namespace ResortEmpire.Tests
             wallet.BalanceChanged += _ =>
             {
                 credits++;
+                visit.RecordSuccessfulWave();
                 Assert.That(visit.TryClaimReward(wallet), Is.False);
+                Assert.That(visit.State, Is.EqualTo(VipVisitState.Completed));
             };
             Assert.That(visit.TryClaimReward(wallet), Is.True);
             Assert.That(visit.RewardClaimed, Is.True);
@@ -374,6 +376,97 @@ namespace ResortEmpire.Tests
             Assert.That(visit.TryClaimReward(wallet), Is.True);
             Assert.That(visit.TryClaimReward(wallet), Is.False);
             Assert.That(wallet.Balance, Is.EqualTo(10L));
+        }
+
+
+        [Test]
+        public void NextVisitResetsRequestsAndClaimsASeparateRewardAfterNewSuccessfulWaves()
+        {
+            var visit = new VipVisit(2, 90f, 2500);
+            var energy = new CoinWallet(12);
+            var coins = new CoinWallet(0);
+            visit.RecordSuccessfulWave();
+            Assert.That(visit.HasOffer, Is.False);
+            visit.RecordSuccessfulWave();
+            Assert.That(visit.TryAccept(service => service != ServiceType.Food), Is.True);
+
+            VipRequest food = visit.Requests[0];
+            Assert.That(visit.TryBoost(food, energy), Is.True);
+            Assert.That(visit.TryStart(food), Is.True);
+            Assert.That(visit.TryBoost(food, energy), Is.True);
+            visit.RecordSuccessfulWave();
+            visit.AdvanceTime(7f);
+            Assert.That(food.CompletedQuality, Is.EqualTo(80));
+            Assert.That(visit.TryFinish(), Is.True);
+            var firstResult = visit.Result.Value;
+            visit.RecordSuccessfulWave();
+            Assert.That(visit.Result.Value.TotalCoins, Is.EqualTo(firstResult.TotalCoins));
+            Assert.That(visit.TryClaimReward(coins), Is.True);
+
+            visit.RecordSuccessfulWave();
+            Assert.That(visit.HasOffer, Is.False);
+            Assert.That(visit.TryClaimReward(coins), Is.False);
+            visit.RecordSuccessfulWave();
+            Assert.That(visit.HasOffer, Is.True);
+            Assert.That(visit.Result, Is.Null);
+            Assert.That(visit.RewardClaimed, Is.False);
+            Assert.That(visit.Materials, Is.EqualTo(1));
+            Assert.That(visit.Requests[0], Is.SameAs(food));
+            Assert.That(food.State, Is.EqualTo(VipRequestState.Ready));
+            Assert.That(food.RemainingSeconds, Is.Zero);
+            Assert.That(food.CompletedQuality, Is.Zero);
+            Assert.That(visit.TryClaimReward(coins), Is.False);
+
+            Assert.That(visit.TryAccept(service => service != ServiceType.Food), Is.True);
+            Assert.That(visit.RemainingSeconds, Is.EqualTo(90f));
+            Assert.That(visit.TryBoost(food, energy), Is.True);
+            visit.ServeAll();
+            Assert.That(visit.TryBoost(food, energy), Is.True);
+            visit.AdvanceTime(16f);
+            Assert.That(visit.TryFinish(), Is.True);
+            long secondReward = visit.Result.Value.TotalCoins;
+            Assert.That(secondReward, Is.GreaterThan(firstResult.TotalCoins));
+            Assert.That(visit.TryClaimReward(coins), Is.True);
+            Assert.That(visit.TryClaimReward(coins), Is.False);
+            Assert.That(coins.Balance, Is.EqualTo(firstResult.TotalCoins + secondReward));
+        }
+
+
+        [Test]
+        public void RegistryDistinguishesUnregisteredLockedAndAvailableFacilities()
+        {
+            var root = new UnityEngine.GameObject("VIP Test Registry");
+            try
+            {
+                var registry = root.AddComponent<VipServiceRegistry>();
+                var building = new UnityEngine.GameObject("VIP Test Facility");
+                building.transform.SetParent(root.transform);
+                var facility = building.AddComponent<VipFacility>();
+                var serializedFacility = new SerializedObject(facility);
+                serializedFacility.FindProperty("Service").intValue = (int)ServiceType.Relax;
+                serializedFacility.ApplyModifiedPropertiesWithoutUndo();
+                Assert.That(registry.IsRegistered(ServiceType.Relax), Is.False);
+                Assert.That(registry.IsAvailable(ServiceType.Relax), Is.False);
+
+                var serializedRegistry = new SerializedObject(registry);
+                SerializedProperty facilities = serializedRegistry.FindProperty("Facilities");
+                facilities.arraySize = 2;
+                facilities.GetArrayElementAtIndex(1).objectReferenceValue = facility;
+                serializedRegistry.ApplyModifiedPropertiesWithoutUndo();
+
+                Assert.That(registry.IsRegistered(ServiceType.Relax), Is.True);
+                Assert.That(registry.IsAvailable(ServiceType.Relax), Is.False);
+                facility.SetUnlocked(true);
+                Assert.That(registry.IsAvailable(ServiceType.Relax), Is.True);
+                Assert.That(registry.IsAvailable(ServiceType.OceanView), Is.False);
+                building.SetActive(false);
+                Assert.That(registry.IsRegistered(ServiceType.Relax), Is.True);
+                Assert.That(registry.IsAvailable(ServiceType.Relax), Is.False);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
         }
     }
 }

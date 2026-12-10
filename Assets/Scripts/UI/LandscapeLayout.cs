@@ -41,6 +41,8 @@ namespace ResortEmpire.UI
 
         private float _wavePanelProgress;
 
+        private VipResultView _vipResultView;
+
 
         internal RectTransform HudArea => SafeArea;
 
@@ -49,6 +51,17 @@ namespace ResortEmpire.UI
         internal const float WavePanelScale = 1.5f;
 
         internal float WavePanelWidth => SafeArea.rect.width * 0.16f * WavePanelScale;
+
+
+        internal void BindVipResultView(VipResultView view)
+        {
+            _vipResultView = view;
+            if (_vipResultView == null)
+                return;
+
+            _vipResultView.InitializeLayout();
+            _vipResultView.FitTo(ModalSafeArea);
+        }
 
 
         internal void SetWavePanelProgress(float progress)
@@ -117,6 +130,7 @@ namespace ResortEmpire.UI
             Canvas.ForceUpdateCanvases();
             Vector2 safeSize = ModalSafeArea.rect.size;
             ModalWindow.sizeDelta = new Vector2(Mathf.Clamp(safeSize.x - 48f, 0f, 900f), Mathf.Clamp(safeSize.y - 48f, 0f, 720f));
+            _vipResultView?.FitTo(ModalSafeArea);
             FrameResort(canvas);
             _screenSize = new Vector2Int(Screen.width, Screen.height);
             _safeArea = safeArea;
