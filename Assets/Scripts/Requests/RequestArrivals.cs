@@ -1,4 +1,5 @@
 using System;
+using System.Collections.ObjectModel;
 
 using ResortEmpire.Services;
 using ResortEmpire.Waves;
@@ -7,7 +8,7 @@ namespace ResortEmpire.Requests
 {
     public sealed class RequestArrivals
     {
-        private static readonly ServiceType[] Services = (ServiceType[])Enum.GetValues(typeof(ServiceType));
+        private static readonly ReadOnlyCollection<ServiceType> Services = WaveDefinition.SupportedServices;
 
         private readonly IWaveContext _wave;
 
@@ -15,9 +16,9 @@ namespace ResortEmpire.Requests
 
         private readonly Func<int, int> _chooseIndex;
 
-        private readonly int[] _basePlanned = new int[Services.Length];
+        private readonly int[] _basePlanned = new int[Services.Count];
 
-        private readonly int[] _baseGenerated = new int[Services.Length];
+        private readonly int[] _baseGenerated = new int[Services.Count];
 
         private double _duration;
 
@@ -75,9 +76,9 @@ namespace ResortEmpire.Requests
             if (!definition.TryValidate(out string error))
                 throw new InvalidOperationException(error);
 
-            int[] planned = new int[Services.Length];
+            int[] planned = new int[Services.Count];
             long total = 0;
-            for (int i = 0; i < Services.Length; i++)
+            for (int i = 0; i < Services.Count; i++)
             {
                 planned[i] = _isAvailable(Services[i]) ? definition.GetRequestCount(Services[i]) : 0;
                 total += planned[i];
@@ -101,7 +102,7 @@ namespace ResortEmpire.Requests
 
         public int GetPlannedCount(ServiceType service)
         {
-            int index = Array.IndexOf(Services, service);
+            int index = Services.IndexOf(service);
             if (index < 0)
                 throw new ArgumentOutOfRangeException(nameof(service));
 
@@ -111,7 +112,7 @@ namespace ResortEmpire.Requests
 
         public int GetGeneratedCount(ServiceType service)
         {
-            int index = Array.IndexOf(Services, service);
+            int index = Services.IndexOf(service);
             if (index < 0)
                 throw new ArgumentOutOfRangeException(nameof(service));
 
@@ -121,7 +122,7 @@ namespace ResortEmpire.Requests
 
         internal bool TryScheduleRush(ServiceType service, int count, float duration)
         {
-            int index = Array.IndexOf(Services, service);
+            int index = Services.IndexOf(service);
             if (_isUpdating || ArrivalsComplete || !IsActiveWave() || _rushCount != 0 || index < 0
                 || count is < 1 or > WaveDefinition.MaxRequestsPerService
                 || _basePlanned[index] + count > WaveDefinition.MaxRequestsPerService
@@ -193,9 +194,9 @@ namespace ResortEmpire.Requests
 
         private int ChooseService()
         {
-            Span<int> eligible = stackalloc int[Services.Length];
+            Span<int> eligible = stackalloc int[Services.Count];
             int count = 0;
-            for (int i = 0; i < Services.Length; i++)
+            for (int i = 0; i < Services.Count; i++)
             {
                 if (_baseGenerated[i] < _basePlanned[i])
                     eligible[count++] = i;

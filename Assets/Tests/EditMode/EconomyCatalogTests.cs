@@ -144,7 +144,7 @@ namespace ResortEmpire.Tests
         [Test]
         public void DefaultCatalogPaysForEveryService()
         {
-            foreach (ServiceType service in Enum.GetValues(typeof(ServiceType)))
+            foreach (ServiceType service in WaveDefinition.SupportedServices)
                 Assert.That(_catalog.GetReward(service), Is.GreaterThan(0), service.ToString());
         }
 
@@ -152,7 +152,7 @@ namespace ResortEmpire.Tests
         [Test]
         public void DefaultCatalogPaysTheSameForEveryService()
         {
-            foreach (ServiceType service in Enum.GetValues(typeof(ServiceType)))
+            foreach (ServiceType service in WaveDefinition.SupportedServices)
                 Assert.That(_catalog.GetReward(service), Is.EqualTo(16), service.ToString());
         }
 

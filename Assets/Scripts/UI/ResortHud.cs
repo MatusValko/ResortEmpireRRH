@@ -5,6 +5,7 @@ using ResortEmpire.Buildings;
 using ResortEmpire.Economy;
 using ResortEmpire.Requests;
 using ResortEmpire.Services;
+using ResortEmpire.Vip;
 using ResortEmpire.Waves;
 using TMPro;
 using UnityEngine;
@@ -44,6 +45,7 @@ namespace ResortEmpire.UI
         private readonly LandscapeLayout _layout;
         private readonly ResortWindows _windows;
         private readonly WaveController _wave;
+        private readonly VipHudView _vipHud;
         private readonly RequestArrivalsBehaviour _requests;
         private readonly WorkersManagers _workers;
         private readonly EconomyBehaviour _economy;
@@ -88,13 +90,14 @@ namespace ResortEmpire.UI
         private float _refreshAt;
 
 
-        internal ResortHud(LandscapeLayout layout, ResortWindows windows, WaveController wave,
-            RequestArrivalsBehaviour requests, WorkersManagers workers, EconomyBehaviour economy,
+        internal ResortHud(LandscapeLayout layout, ResortWindows windows, WaveController wave, VipVisit vip,
+            VipServiceRegistry vipServices, VipHudView vipHud, RequestArrivalsBehaviour requests, WorkersManagers workers, EconomyBehaviour economy,
             EnergyBoostsBehaviour boosts, TMP_FontAsset fallbackFont)
         {
             _layout = layout;
             _windows = windows;
             _wave = wave;
+            _vipHud = vipHud;
             _requests = requests;
             _workers = workers;
             _economy = economy;
@@ -189,6 +192,13 @@ namespace ResortEmpire.UI
             _alert.gameObject.SetActive(false);
 
             _speedControls = AddSpeedControls(area);
+
+            if (_vipHud != null)
+            {
+                _vipHud.transform.SetAsLastSibling();
+                _vipHud.Bind(this, layout, windows, wave, vip, vipServices, economy);
+            }
+
             foreach (ServiceStatusView view in UnityEngine.Object.FindObjectsByType<ServiceStatusView>(FindObjectsSortMode.None))
                 InstallMapBadge(view);
 
@@ -236,6 +246,7 @@ namespace ResortEmpire.UI
             if (_wavePanel != null) _wavePanel.gameObject.SetActive(false);
             _speedControls.gameObject.SetActive(false);
             if (_start != null) _start.gameObject.SetActive(true);
+            _vipHud?.Hide();
             if (_layout != null && _layout.HudArea != null) _layout.RestoreLegacyFraming();
         }
 
@@ -267,7 +278,9 @@ namespace ResortEmpire.UI
             if (_wave.State != WaveState.WaveActive || !_windows.CanMoveWorkers)
                 HideAlert();
 
-            if (Time.unscaledTime < _refreshAt)
+            bool refreshDetails = Time.unscaledTime >= _refreshAt;
+            _vipHud?.Refresh(refreshDetails);
+            if (!refreshDetails)
                 return;
 
             _refreshAt = Time.unscaledTime + 0.1f;
@@ -280,6 +293,7 @@ namespace ResortEmpire.UI
 
         private void OnWaveStarted()
         {
+            _vipHud?.DeferPendingOffer();
             _rushTarget = null;
             _rushNoticeVisibleSince = null;
             _overloadAlerts.Reset();
@@ -687,7 +701,7 @@ namespace ResortEmpire.UI
         }
 
 
-        private static string DisplayName(ServiceType service) => service switch
+        internal static string DisplayName(ServiceType service) => service switch
         {
             ServiceType.Rooms => "Recepcia",
             ServiceType.Food => "Reštaurácia",

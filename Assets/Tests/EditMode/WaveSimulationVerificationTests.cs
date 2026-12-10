@@ -385,7 +385,7 @@ namespace ResortEmpire.Tests
 
                 Queues.RequestStarted += record => ServiceStartedIds.Add(record.Queued.Request.Id);
 
-                foreach (ServiceType service in Enum.GetValues(typeof(ServiceType)))
+                foreach (ServiceType service in WaveDefinition.SupportedServices)
                 {
                     var building = new ServiceBuilding(buildingCatalog.GetBuilding(service));
                     building.ServiceCompleted += OnBuildingServiceCompleted;

@@ -60,7 +60,7 @@ namespace ResortEmpire.Requests
             _wave = wave ?? throw new ArgumentNullException(nameof(wave));
             _tryDeliver = tryDeliver ?? throw new ArgumentNullException(nameof(tryDeliver));
 
-            foreach (ServiceType service in Enum.GetValues(typeof(ServiceType)))
+            foreach (ServiceType service in WaveDefinition.SupportedServices)
                 _waiting.Add(service, new Queue<QueuedRequest>());
         }
 

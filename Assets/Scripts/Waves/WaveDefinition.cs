@@ -1,4 +1,5 @@
 using System;
+using System.Collections.ObjectModel;
 
 using ResortEmpire.Services;
 using UnityEngine;
@@ -22,6 +23,12 @@ namespace ResortEmpire.Waves
 
 
         public const int MaxRequestsPerService = 1000;
+
+        // ServiceType can also describe facilities that only serve VIP visits.
+        internal static ReadOnlyCollection<ServiceType> SupportedServices { get; } = Array.AsReadOnly(new[]
+        {
+            ServiceType.Rooms, ServiceType.Food, ServiceType.Drinks, ServiceType.Relax, ServiceType.OceanView
+        });
 
 
         public float ArrivalDurationSeconds => ArrivalDuration;
