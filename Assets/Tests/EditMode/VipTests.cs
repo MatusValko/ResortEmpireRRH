@@ -305,5 +305,75 @@ namespace ResortEmpire.Tests
                 UnityEngine.Object.DestroyImmediate(settings);
             }
         }
+
+
+        [Test]
+        public void ClaimAddsFrozenBaseAndBothBonusesInOneTransaction()
+        {
+            var visit = new VipVisit(1, 90f, 2500, startingMaterials: 2, perfectStayBonusCoins: 75);
+            var wallet = new CoinWallet(10);
+            Assert.That(visit.TryClaimReward(wallet), Is.False);
+            visit.RecordSuccessfulWave();
+            Assert.That(visit.TryAccept(_ => true), Is.True);
+            visit.ServeAll();
+            visit.AdvanceTime(16f);
+            Assert.That(visit.TryFinish(), Is.True);
+
+            VipResult result = visit.Result.Value;
+            Assert.That(result.PerfectStayBonusCoins, Is.EqualTo(75));
+            Assert.That(result.BonusCoins, Is.EqualTo(150));
+            Assert.That(visit.MaximumCoins, Is.EqualTo(3225L));
+            Assert.That(result.TotalCoins, Is.EqualTo(visit.MaximumCoins));
+            Assert.That(wallet.Balance, Is.EqualTo(10L));
+
+            int credits = 0;
+            wallet.BalanceChanged += _ =>
+            {
+                credits++;
+                Assert.That(visit.TryClaimReward(wallet), Is.False);
+            };
+            Assert.That(visit.TryClaimReward(wallet), Is.True);
+            Assert.That(visit.RewardClaimed, Is.True);
+            Assert.That(visit.TryClaimReward(wallet), Is.False);
+            Assert.That(wallet.Balance, Is.EqualTo(3235L));
+            Assert.That(credits, Is.EqualTo(1));
+        }
+
+
+        [Test]
+        public void FullWalletLeavesTheResultAvailableForRetry()
+        {
+            var visit = new VipVisit(1, 90f, 2500, perfectStayBonusCoins: 75);
+            var wallet = new CoinWallet(long.MaxValue - 1999L);
+            visit.RecordSuccessfulWave();
+            Assert.That(visit.TryAccept(_ => true), Is.True);
+            Assert.That(visit.TryFinish(), Is.True);
+            Assert.That(visit.Result.Value.PerfectStayBonusCoins, Is.Zero);
+            Assert.That(visit.Result.Value.TotalCoins, Is.EqualTo(2000L));
+
+            Assert.That(visit.TryClaimReward(wallet), Is.False);
+            Assert.That(visit.RewardClaimed, Is.False);
+            Assert.That(wallet.Balance, Is.EqualTo(long.MaxValue - 1999L));
+
+            Assert.That(wallet.TrySpend(1), Is.True);
+            Assert.That(visit.TryClaimReward(wallet), Is.True);
+            Assert.That(visit.RewardClaimed, Is.True);
+            Assert.That(wallet.Balance, Is.EqualTo(long.MaxValue));
+        }
+
+
+        [Test]
+        public void ZeroCoinResultCanBeClaimedOnce()
+        {
+            var visit = new VipVisit(1, 90f, 0);
+            var wallet = new CoinWallet(10);
+            visit.RecordSuccessfulWave();
+            Assert.That(visit.TryAccept(_ => true), Is.True);
+            Assert.That(visit.TryFinish(), Is.True);
+
+            Assert.That(visit.TryClaimReward(wallet), Is.True);
+            Assert.That(visit.TryClaimReward(wallet), Is.False);
+            Assert.That(wallet.Balance, Is.EqualTo(10L));
+        }
     }
 }

@@ -18,6 +18,7 @@ MonoBehaviour:
   StartingMaterials: 1
   MaterialRefillCoins: 30
   BonusCoins: 150
+  PerfectStayBonusCoins: 0
   ChefAvailable: 1
   RequestTuning:
     RestaurantDurationSeconds: 14

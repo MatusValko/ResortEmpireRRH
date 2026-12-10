@@ -244,7 +244,7 @@ namespace ResortEmpire.UI
             _vipResources.text = $"Zostáva {Mathf.CeilToInt(_vip.RemainingSeconds)} s   ·   Materials: {_vip.Materials}   ·   Energy: {energy}";
             string rating = preview.IsPerfectStay ? "Perfect Stay" : $"{preview.Stars}/5";
             decimal shownSatisfaction = decimal.Floor(preview.Satisfaction * 10m) / 10m;
-            _vipSatisfaction.text = $"Spokojnosť: {shownSatisfaction:0.#} %   ·   {rating}   ·   Odmena teraz: {preview.Coins + preview.BonusCoins:N0} Coins";
+            _vipSatisfaction.text = $"Spokojnosť: {shownSatisfaction:0.#} %   ·   {rating}   ·   Odmena teraz: {preview.TotalCoins:N0} Coins";
             SetProgress(_vipSatisfactionFill, (float)preview.Satisfaction / 100f);
 
             bool anyReady = false;

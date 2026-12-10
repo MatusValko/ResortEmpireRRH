@@ -17,9 +17,11 @@ namespace ResortEmpire.Vip
         public VipReview Review { get; }
         public long Coins { get; }
         public int BonusCoins { get; }
+        public int PerfectStayBonusCoins { get; }
+        public long TotalCoins => Coins + BonusCoins + PerfectStayBonusCoins;
 
 
-        private VipResult(decimal satisfaction, int baseCoins, int bonusCoins)
+        private VipResult(decimal satisfaction, int baseCoins, int bonusCoins, int perfectStayBonusCoins)
         {
             Satisfaction = satisfaction;
             Stars = satisfaction switch
@@ -45,11 +47,13 @@ namespace ResortEmpire.Vip
             };
             Coins = (long)decimal.Round(baseCoins * multiplier, 0, MidpointRounding.AwayFromZero);
             BonusCoins = bonusCoins;
+            PerfectStayBonusCoins = satisfaction == 100m ? perfectStayBonusCoins : 0;
         }
 
 
         // Provide one quality per required request, including zero for unfinished requests.
-        public static VipResult Calculate(ReadOnlySpan<decimal> requiredQualities, int baseCoins, int bonusCoins = 0)
+        public static VipResult Calculate(ReadOnlySpan<decimal> requiredQualities, int baseCoins, int bonusCoins = 0,
+            int perfectStayBonusCoins = 0)
         {
             if (requiredQualities.IsEmpty)
                 throw new ArgumentException("A VIP visit needs at least one required request.", nameof(requiredQualities));
@@ -57,6 +61,8 @@ namespace ResortEmpire.Vip
                 throw new ArgumentOutOfRangeException(nameof(baseCoins));
             if (bonusCoins < 0)
                 throw new ArgumentOutOfRangeException(nameof(bonusCoins));
+            if (perfectStayBonusCoins < 0)
+                throw new ArgumentOutOfRangeException(nameof(perfectStayBonusCoins));
 
             decimal total = 0m;
             foreach (decimal quality in requiredQualities)
@@ -67,7 +73,7 @@ namespace ResortEmpire.Vip
                 total += quality;
             }
 
-            return new VipResult(total / requiredQualities.Length, baseCoins, bonusCoins);
+            return new VipResult(total / requiredQualities.Length, baseCoins, bonusCoins, perfectStayBonusCoins);
         }
     }
 }

@@ -20,6 +20,8 @@ namespace ResortEmpire.Vip
 
         [SerializeField, Min(0)] private int BonusCoins = 150;
 
+        [SerializeField, Min(0)] private int PerfectStayBonusCoins;
+
         [Tooltip("Trial roster used until the MVP staff hiring system is available.")]
         [SerializeField] private bool ChefAvailable = true;
 
@@ -31,7 +33,7 @@ namespace ResortEmpire.Vip
             float duration = float.IsFinite(DurationSeconds) ? Mathf.Max(1f, DurationSeconds) : 1f;
             return new VipVisit(Mathf.Max(1, SuccessfulWavesRequired), duration, Mathf.Max(0, BaseCoins),
                 Mathf.Max(0, StartingMaterials), Mathf.Max(1, MaterialRefillCoins), Mathf.Max(0, BonusCoins), ChefAvailable,
-                RequestTuning ?? new VipRequestTuning());
+                Mathf.Max(0, PerfectStayBonusCoins), RequestTuning ?? new VipRequestTuning());
         }
     }
 

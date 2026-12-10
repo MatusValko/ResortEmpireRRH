@@ -24,6 +24,8 @@ namespace ResortEmpire.Vip
 
         private readonly int _baseCoins;
 
+        private readonly int _perfectStayBonusCoins;
+
         private readonly bool _chefAvailable;
 
         private int _successfulWaves;
@@ -48,18 +50,19 @@ namespace ResortEmpire.Vip
         public VipVisitState State { get; private set; }
         public bool HasOffer => State is VipVisitState.Offered or VipVisitState.Deferred;
         public VipResult? Result { get; private set; }
+        public bool RewardClaimed { get; private set; }
 
 
         public VipVisit(int successfulWavesRequired, float durationSeconds, int baseCoins, int startingMaterials = 1,
-            int materialRefillCoins = 30, int bonusCoins = 150, bool chefAvailable = true)
+            int materialRefillCoins = 30, int bonusCoins = 150, bool chefAvailable = true, int perfectStayBonusCoins = 0)
             : this(successfulWavesRequired, durationSeconds, baseCoins, startingMaterials, materialRefillCoins,
-                bonusCoins, chefAvailable, new VipRequestTuning())
+                bonusCoins, chefAvailable, perfectStayBonusCoins, new VipRequestTuning())
         {
         }
 
 
         internal VipVisit(int successfulWavesRequired, float durationSeconds, int baseCoins, int startingMaterials,
-            int materialRefillCoins, int bonusCoins, bool chefAvailable, VipRequestTuning requestTuning)
+            int materialRefillCoins, int bonusCoins, bool chefAvailable, int perfectStayBonusCoins, VipRequestTuning requestTuning)
         {
             if (successfulWavesRequired < 1)
                 throw new ArgumentOutOfRangeException(nameof(successfulWavesRequired));
@@ -72,6 +75,7 @@ namespace ResortEmpire.Vip
 
             _successfulWavesRequired = successfulWavesRequired;
             _baseCoins = baseCoins;
+            _perfectStayBonusCoins = perfectStayBonusCoins;
             _chefAvailable = chefAvailable;
             _requestTuning = requestTuning;
             _requests = requestTuning.CreateRequests();
@@ -80,7 +84,7 @@ namespace ResortEmpire.Vip
             BonusCoins = bonusCoins;
             DurationSeconds = durationSeconds;
             MinimumCoins = VipResult.Calculate(stackalloc decimal[] { 0m }, baseCoins).Coins;
-            MaximumCoins = VipResult.Calculate(stackalloc decimal[] { 100m }, baseCoins, bonusCoins).Coins + bonusCoins;
+            MaximumCoins = VipResult.Calculate(stackalloc decimal[] { 100m }, baseCoins, bonusCoins, perfectStayBonusCoins).TotalCoins;
             RefreshMaterialReadiness();
         }
 
@@ -252,7 +256,7 @@ namespace ResortEmpire.Vip
                     bonusCoins = BonusCoins;
             }
 
-            return VipResult.Calculate(requiredQualities[..requiredCount], _baseCoins, bonusCoins);
+            return VipResult.Calculate(requiredQualities[..requiredCount], _baseCoins, bonusCoins, _perfectStayBonusCoins);
         }
 
 
@@ -265,6 +269,22 @@ namespace ResortEmpire.Vip
             RemainingSeconds = 0f;
             State = VipVisitState.Completed;
             return true;
+        }
+
+
+        internal bool TryClaimReward(CoinWallet wallet)
+        {
+            if (RewardClaimed || Result is not VipResult result || wallet == null
+                || result.TotalCoins > long.MaxValue - wallet.Balance)
+                return false;
+
+            // BalanceChanged listeners can attempt to claim again before TryAdd returns.
+            RewardClaimed = true;
+            if (result.TotalCoins == 0 || wallet.TryAdd(result.TotalCoins))
+                return true;
+
+            RewardClaimed = false;
+            return false;
         }
     }
 }
