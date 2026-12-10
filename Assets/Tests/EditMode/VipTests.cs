@@ -1,4 +1,6 @@
 using NUnit.Framework;
+using ResortEmpire.Economy;
+using ResortEmpire.Services;
 using ResortEmpire.Vip;
 using ResortEmpire.Waves;
 using UnityEditor;
@@ -53,7 +55,7 @@ namespace ResortEmpire.Tests
             visit.RecordSuccessfulWave();
             Assert.That(visit.State, Is.EqualTo(VipVisitState.Offered));
             Assert.That(visit.MinimumCoins, Is.EqualTo(2000L));
-            Assert.That(visit.MaximumCoins, Is.EqualTo(3000L));
+            Assert.That(visit.MaximumCoins, Is.EqualTo(3150L));
             Assert.That(visit.TryDefer(), Is.True);
             visit.AdvanceTime(500f);
             Assert.That(visit.State, Is.EqualTo(VipVisitState.Deferred));
@@ -73,8 +75,8 @@ namespace ResortEmpire.Tests
             var visit = new VipVisit(1, 10f, 2500);
             visit.RecordSuccessfulWave();
             Assert.That(visit.TryDefer(), Is.True);
-            Assert.That(visit.TryAccept(), Is.True);
-            Assert.That(visit.TryAccept(), Is.False);
+            Assert.That(visit.TryAccept(_ => true), Is.True);
+            Assert.That(visit.TryAccept(_ => true), Is.False);
             visit.AdvanceTime(0f);
             Assert.That(visit.RemainingSeconds, Is.EqualTo(10f));
             visit.AdvanceTime(5f);
@@ -100,7 +102,7 @@ namespace ResortEmpire.Tests
             var wave = new WaveController(catalog);
             var visit = new VipVisit(1, 10f, 2500);
             visit.RecordSuccessfulWave();
-            Assert.That(visit.TryAccept(), Is.True);
+            Assert.That(visit.TryAccept(_ => true), Is.True);
             Assert.That(wave.TryStartWave(), Is.True);
             Assert.That(wave.TrySetSpeed(5), Is.True);
             wave.AdvanceTime(1f);
@@ -127,16 +129,181 @@ namespace ResortEmpire.Tests
         {
             var visit = new VipVisit(1, 10f, 2500);
             visit.RecordSuccessfulWave();
-            Assert.That(visit.TryAccept(), Is.True);
+            Assert.That(visit.TryAccept(_ => true), Is.True);
+            VipRequest drinks = visit.Requests[1];
+            Assert.That(visit.TryStart(drinks), Is.True);
 
             visit.SetPaused(true);
             visit.AdvanceTime(30f);
             Assert.That(visit.State, Is.EqualTo(VipVisitState.Active));
             Assert.That(visit.RemainingSeconds, Is.EqualTo(10f));
+            Assert.That(drinks.RemainingSeconds, Is.EqualTo(12f));
 
             visit.SetPaused(false);
             visit.AdvanceTime(1f);
             Assert.That(visit.RemainingSeconds, Is.EqualTo(9f));
+            Assert.That(drinks.RemainingSeconds, Is.EqualTo(11f));
+        }
+
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PerfectStayNeedsOnlyRequiredRequestsAndBonusIsSeparate(bool serveBonus)
+        {
+            var visit = new VipVisit(1, 90f, 2500);
+            var coins = new CoinWallet(30);
+            visit.RecordSuccessfulWave();
+            Assert.That(visit.TryAccept(_ => true), Is.True);
+            Assert.That(visit.Requests[0].State, Is.EqualTo(VipRequestState.Ready));
+            Assert.That(visit.TryFix(visit.Requests[0], coins), Is.False);
+            Assert.That(visit.Materials, Is.EqualTo(1));
+            Assert.That(coins.Balance, Is.EqualTo(30L));
+            if (serveBonus)
+                Assert.That(visit.TryFix(visit.Requests[2], coins), Is.True);
+
+            visit.ServeAll();
+            Assert.That(visit.Materials, Is.Zero);
+            visit.AdvanceTime(16f);
+            Assert.That(visit.AllRequiredCompleted, Is.True);
+            Assert.That(visit.TryFinish(), Is.True);
+
+            VipResult result = visit.Result.Value;
+            Assert.That(result.IsPerfectStay, Is.True);
+            Assert.That(result.Review, Is.EqualTo(VipReview.Good));
+            Assert.That(result.Coins, Is.EqualTo(3000L));
+            Assert.That(result.BonusCoins, Is.EqualTo(serveBonus ? 150 : 0));
+            Assert.That(coins.Balance, Is.EqualTo(serveBonus ? 0L : 30L));
+        }
+
+
+        [Test]
+        public void MaterialsAreReservedForRequiredRequestsAndSpentOnlyWhenServiceStarts()
+        {
+            var visit = new VipVisit(1, 90f, 2500);
+            var coins = new CoinWallet(60);
+            visit.RecordSuccessfulWave();
+            VipRequest food = visit.Requests[0];
+            VipRequest bonus = visit.Requests[2];
+            Assert.That(food.State, Is.EqualTo(VipRequestState.Ready));
+            Assert.That(bonus.State, Is.EqualTo(VipRequestState.Missing));
+            Assert.That(visit.TryAccept(_ => true), Is.True);
+            Assert.That(visit.TryStart(bonus), Is.False);
+            Assert.That(visit.TryFix(food, coins), Is.False);
+            Assert.That(visit.Materials, Is.EqualTo(1));
+
+            Assert.That(visit.TryFix(bonus, coins), Is.True);
+            Assert.That(visit.TryFix(bonus, coins), Is.False);
+            Assert.That(visit.Materials, Is.EqualTo(2));
+            Assert.That(coins.Balance, Is.EqualTo(30L));
+            Assert.That(visit.TryStart(bonus), Is.True);
+            Assert.That(food.State, Is.EqualTo(VipRequestState.Ready));
+            Assert.That(visit.Materials, Is.EqualTo(1));
+            Assert.That(visit.TryStart(food), Is.True);
+            Assert.That(visit.TryStart(food), Is.False);
+            Assert.That(visit.Materials, Is.Zero);
+        }
+
+
+        [Test]
+        public void MissingMaterialsCanBeSkippedAndOnlyCompletedWorkAtTheDeadlineCounts()
+        {
+            var visit = new VipVisit(1, 12f, 2500, startingMaterials: 0);
+            visit.RecordSuccessfulWave();
+            Assert.That(visit.TryAccept(_ => true), Is.True);
+            Assert.That(visit.TryFix(visit.Requests[0], new CoinWallet(0)), Is.False);
+            visit.ServeAll();
+            visit.AdvanceTime(60f);
+
+            Assert.That(visit.Requests[0].State, Is.EqualTo(VipRequestState.Missing));
+            Assert.That(visit.Requests[1].State, Is.EqualTo(VipRequestState.Completed));
+            Assert.That(visit.State, Is.EqualTo(VipVisitState.Completed));
+            Assert.That(visit.Result.Value.Satisfaction, Is.EqualTo(50m));
+            Assert.That(visit.Result.Value.Review, Is.EqualTo(VipReview.Bad));
+        }
+
+
+        [Test]
+        public void RequestCannotCompleteAfterVisitDeadlineEvenInALargeFrame()
+        {
+            var visit = new VipVisit(1, 11f, 2500);
+            visit.RecordSuccessfulWave();
+            Assert.That(visit.TryAccept(_ => true), Is.True);
+            visit.ServeAll();
+            visit.AdvanceTime(60f);
+
+            Assert.That(visit.Result.Value.Satisfaction, Is.Zero);
+            Assert.That(visit.Result.Value.BonusCoins, Is.Zero);
+        }
+
+
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void MissingReadinessCapsQualityAndEnergyModesApplyOnce(bool buildingReady, bool chefReady)
+        {
+            var visit = new VipVisit(1, 90f, 2500, chefAvailable: chefReady);
+            var energy = new CoinWallet(9);
+            visit.RecordSuccessfulWave();
+            Assert.That(visit.TryAccept(service => service != ServiceType.Food || buildingReady), Is.True);
+            VipRequest food = visit.Requests[0];
+            Assert.That(food.IsMissingBuilding, Is.EqualTo(!buildingReady));
+            Assert.That(food.IsMissingChef, Is.EqualTo(!chefReady));
+            Assert.That(food.QualityCap, Is.EqualTo(60));
+            Assert.That(visit.TryBoost(food, new CoinWallet(0)), Is.False);
+            Assert.That(food.QualityCap, Is.EqualTo(60));
+            Assert.That(visit.TryBoost(food, energy), Is.True);
+            Assert.That(food.QualityCap, Is.EqualTo(80));
+            Assert.That(visit.TryBoost(food, energy), Is.False);
+            Assert.That(visit.TryStart(food), Is.True);
+            Assert.That(food.RemainingSeconds, Is.EqualTo(14f));
+            Assert.That(visit.TryBoost(food, energy), Is.True);
+            Assert.That(visit.TryBoost(food, energy), Is.False);
+            Assert.That(energy.Balance, Is.EqualTo(3L));
+            visit.AdvanceTime(7f);
+            Assert.That(food.CompletedQuality, Is.EqualTo(80));
+            Assert.That(visit.TryBoost(food, energy), Is.False);
+        }
+
+
+        [Test]
+        public void VisitUsesConfiguredRequestDurationsAndEnergyParameters()
+        {
+            VipVisitSettings settings = UnityEngine.ScriptableObject.CreateInstance<VipVisitSettings>();
+            try
+            {
+                var asset = new SerializedObject(settings);
+                asset.FindProperty("ChefAvailable").boolValue = false;
+                SerializedProperty tuning = asset.FindProperty("RequestTuning");
+                tuning.FindPropertyRelative("RestaurantDurationSeconds").floatValue = 24f;
+                tuning.FindPropertyRelative("BeachBarDurationSeconds").floatValue = 10f;
+                tuning.FindPropertyRelative("PoolBonusDurationSeconds").floatValue = 20f;
+                tuning.FindPropertyRelative("MissingReadinessQualityCap").intValue = 40;
+                tuning.FindPropertyRelative("QualityBoostPoints").intValue = 15;
+                tuning.FindPropertyRelative("SpeedUpReductionPercent").intValue = 25;
+                tuning.FindPropertyRelative("BoostEnergyCost").intValue = 2;
+                asset.ApplyModifiedPropertiesWithoutUndo();
+
+                VipVisit visit = settings.CreateVisit();
+                for (int i = 0; i < 3; i++)
+                    visit.RecordSuccessfulWave();
+                Assert.That(visit.TryAccept(_ => true), Is.True);
+                var energy = new CoinWallet(4);
+                VipRequest food = visit.Requests[0];
+                Assert.That(food.QualityCap, Is.EqualTo(40));
+                Assert.That(visit.TryBoost(food, energy), Is.True);
+                Assert.That(food.QualityCap, Is.EqualTo(55));
+                Assert.That(visit.TryFix(visit.Requests[2], new CoinWallet(30)), Is.True);
+                visit.ServeAll();
+                Assert.That(food.RemainingSeconds, Is.EqualTo(24f));
+                Assert.That(visit.Requests[1].RemainingSeconds, Is.EqualTo(10f));
+                Assert.That(visit.Requests[2].RemainingSeconds, Is.EqualTo(20f));
+                Assert.That(visit.TryBoost(food, energy), Is.True);
+                Assert.That(energy.Balance, Is.Zero);
+                Assert.That(food.RemainingSeconds, Is.EqualTo(18f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(settings);
+            }
         }
     }
 }

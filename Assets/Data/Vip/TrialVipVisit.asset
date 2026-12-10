@@ -15,3 +15,15 @@ MonoBehaviour:
   SuccessfulWavesRequired: 3
   DurationSeconds: 90
   BaseCoins: 2500
+  StartingMaterials: 1
+  MaterialRefillCoins: 30
+  BonusCoins: 150
+  ChefAvailable: 1
+  RequestTuning:
+    RestaurantDurationSeconds: 14
+    BeachBarDurationSeconds: 12
+    PoolBonusDurationSeconds: 16
+    MissingReadinessQualityCap: 60
+    QualityBoostPoints: 20
+    SpeedUpReductionPercent: 50
+    BoostEnergyCost: 3

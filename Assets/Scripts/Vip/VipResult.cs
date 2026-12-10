@@ -16,9 +16,10 @@ namespace ResortEmpire.Vip
         public bool IsPerfectStay => Satisfaction == 100m;
         public VipReview Review { get; }
         public long Coins { get; }
+        public int BonusCoins { get; }
 
 
-        private VipResult(decimal satisfaction, int baseCoins)
+        private VipResult(decimal satisfaction, int baseCoins, int bonusCoins)
         {
             Satisfaction = satisfaction;
             Stars = satisfaction switch
@@ -43,16 +44,19 @@ namespace ResortEmpire.Vip
                 _ => 0.8m
             };
             Coins = (long)decimal.Round(baseCoins * multiplier, 0, MidpointRounding.AwayFromZero);
+            BonusCoins = bonusCoins;
         }
 
 
         // Provide one quality per required request, including zero for unfinished requests.
-        public static VipResult Calculate(ReadOnlySpan<decimal> requiredQualities, int baseCoins)
+        public static VipResult Calculate(ReadOnlySpan<decimal> requiredQualities, int baseCoins, int bonusCoins = 0)
         {
             if (requiredQualities.IsEmpty)
                 throw new ArgumentException("A VIP visit needs at least one required request.", nameof(requiredQualities));
             if (baseCoins < 0)
                 throw new ArgumentOutOfRangeException(nameof(baseCoins));
+            if (bonusCoins < 0)
+                throw new ArgumentOutOfRangeException(nameof(bonusCoins));
 
             decimal total = 0m;
             foreach (decimal quality in requiredQualities)
@@ -63,7 +67,7 @@ namespace ResortEmpire.Vip
                 total += quality;
             }
 
-            return new VipResult(total / requiredQualities.Length, baseCoins);
+            return new VipResult(total / requiredQualities.Length, baseCoins, bonusCoins);
         }
     }
 }
