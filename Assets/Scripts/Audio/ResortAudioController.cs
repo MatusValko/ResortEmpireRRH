@@ -29,11 +29,19 @@ namespace ResortEmpire.Audio
         [SerializeField] private AudioClip WorkerWalkClip;
         [SerializeField] private AudioClip ButtonClickClip;
 
+        [Header("Background Music Clips")]
+        [SerializeField] private AudioClip PreWaveMusicClip;
+        [SerializeField] private AudioClip WaveMusicClip;
+
         [Header("Volumes")]
         [SerializeField, Range(0f, 1f)] private float WaveSoundVolume = 0.85f;
         [SerializeField, Range(0f, 1f)] private float BuildingRattleVolume = 0.35f;
         [SerializeField, Range(0f, 1f)] private float WorkerWalkVolume = 0.55f;
         [SerializeField, Range(0f, 1f)] private float ButtonClickVolume = 0.7f;
+        [SerializeField, Range(0f, 1f)] private float MusicVolume = 0.4f;
+
+        [Header("Music Transitions")]
+        [SerializeField, Min(0f)] private float MusicCrossfadeSeconds = 1f;
 
 
         private readonly List<BuildingLoop> _buildingLoops = new();
@@ -44,6 +52,10 @@ namespace ResortEmpire.Audio
         private WaveController _wave;
         private AudioSource _oneShotSource;
         private AudioSource _workerWalkSource;
+        private AudioSource _preWaveMusicSource;
+        private AudioSource _waveMusicSource;
+        private float _preWaveMusicWeight;
+        private float _waveMusicWeight;
         private bool _subscribedToWave;
 
 
@@ -51,6 +63,10 @@ namespace ResortEmpire.Audio
         {
             _oneShotSource = CreateAudioSource(loop: false, clip: null);
             _workerWalkSource = CreateAudioSource(loop: true, clip: WorkerWalkClip);
+            _preWaveMusicSource = CreateAudioSource(loop: true, clip: PreWaveMusicClip);
+            _waveMusicSource = CreateAudioSource(loop: true, clip: WaveMusicClip);
+            _preWaveMusicSource.volume = 0f;
+            _waveMusicSource.volume = 0f;
         }
 
 
@@ -71,6 +87,7 @@ namespace ResortEmpire.Audio
             InitializeBuildingLoops();
             InitializeWorkers();
             HookButtons();
+            StartInitialMusic();
         }
 
 
@@ -87,6 +104,8 @@ namespace ResortEmpire.Audio
 
             if (_workerWalkSource != null)
                 SyncLoopSource(_workerWalkSource, WorkerWalkClip, WorkerWalkVolume, IsAnyWorkerWalking(), isPaused);
+
+            UpdateBackgroundMusic(isPaused);
         }
 
 
@@ -271,6 +290,109 @@ namespace ResortEmpire.Audio
         }
 
 
+        private void StartInitialMusic()
+        {
+            if (_wave != null && _wave.State == WaveState.WavePaused)
+                return;
+
+            if (IsWaveMusicState())
+            {
+                if (_waveMusicSource != null && WaveMusicClip != null)
+                {
+                    _waveMusicWeight = 1f;
+                    _waveMusicSource.volume = MusicVolume;
+                    _waveMusicSource.time = 0f;
+                    _waveMusicSource.Play();
+                }
+            }
+            else
+            {
+                if (_preWaveMusicSource != null && PreWaveMusicClip != null)
+                {
+                    _preWaveMusicWeight = 1f;
+                    _preWaveMusicSource.volume = MusicVolume;
+                    _preWaveMusicSource.time = 0f;
+                    _preWaveMusicSource.Play();
+                }
+            }
+        }
+
+
+        private void UpdateBackgroundMusic(bool isPaused)
+        {
+            if (isPaused)
+            {
+                PauseLoopIfPlaying(_preWaveMusicSource);
+                PauseLoopIfPlaying(_waveMusicSource);
+                return;
+            }
+
+            bool waveInProgress = IsWaveMusicState();
+            float fadeStep = MusicCrossfadeSeconds > 0f ? Time.unscaledDeltaTime / MusicCrossfadeSeconds : 1f;
+
+            UpdateMusicSource(_preWaveMusicSource, PreWaveMusicClip, ref _preWaveMusicWeight, waveInProgress ? 0f : 1f, fadeStep);
+            UpdateMusicSource(_waveMusicSource, WaveMusicClip, ref _waveMusicWeight, waveInProgress ? 1f : 0f, fadeStep);
+        }
+
+
+        private void UpdateMusicSource(AudioSource source, AudioClip clip, ref float weight, float targetWeight, float fadeStep)
+        {
+            if (source == null || clip == null)
+            {
+                weight = 0f;
+                return;
+            }
+
+            if (targetWeight > 0f)
+            {
+                if (_pausedLoops.Remove(source))
+                {
+                    source.UnPause();
+                }
+                else if (!source.isPlaying)
+                {
+                    source.time = 0f;
+                    source.Play();
+                }
+
+                weight = Mathf.MoveTowards(weight, 1f, fadeStep);
+                source.volume = weight * MusicVolume;
+            }
+            else
+            {
+                if (_pausedLoops.Remove(source) && weight > 0f)
+                    source.UnPause();
+
+                weight = Mathf.MoveTowards(weight, 0f, fadeStep);
+                source.volume = weight * MusicVolume;
+
+                if (weight <= 0f && source.isPlaying)
+                    source.Stop();
+            }
+        }
+
+
+        private void PauseLoopIfPlaying(AudioSource source)
+        {
+            if (source != null && source.isPlaying)
+            {
+                source.Pause();
+                _pausedLoops.Add(source);
+            }
+        }
+
+
+        private bool IsWaveMusicState()
+        {
+            if (_wave == null)
+                return false;
+
+            return _wave.State == WaveState.WaveActive
+                || _wave.State == WaveState.WaveIncoming
+                || _wave.State == WaveState.WaveResolving;
+        }
+
+
         private void StopAllLoops()
         {
             _pausedLoops.Clear();
@@ -284,6 +406,15 @@ namespace ResortEmpire.Audio
 
             if (_workerWalkSource != null && _workerWalkSource.isPlaying)
                 _workerWalkSource.Stop();
+
+            if (_preWaveMusicSource != null && _preWaveMusicSource.isPlaying)
+                _preWaveMusicSource.Stop();
+
+            if (_waveMusicSource != null && _waveMusicSource.isPlaying)
+                _waveMusicSource.Stop();
+
+            _preWaveMusicWeight = 0f;
+            _waveMusicWeight = 0f;
         }
 
 

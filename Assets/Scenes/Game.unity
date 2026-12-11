@@ -22793,10 +22793,14 @@ MonoBehaviour:
   OceanViewRattleClip: {fileID: 0}
   WorkerWalkClip: {fileID: 8300000, guid: ec960aca12a0c2e43860e3d7211655d7, type: 3}
   ButtonClickClip: {fileID: 8300000, guid: 006a9d8b47d1abb47a8f73ac0806e34b, type: 3}
+  PreWaveMusicClip: {fileID: 8300000, guid: fedf2b7ade884e3c9f387ff479c5c90e, type: 3}
+  WaveMusicClip: {fileID: 8300000, guid: f2848b8ffea64ab2ba7a034f34596aa7, type: 3}
   WaveSoundVolume: 0.85
   BuildingRattleVolume: 0.35
   WorkerWalkVolume: 0.55
   ButtonClickVolume: 0.7
+  MusicVolume: 0.4
+  MusicCrossfadeSeconds: 1
 --- !u!4 &2100000003
 Transform:
   m_ObjectHideFlags: 0
