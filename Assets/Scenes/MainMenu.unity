@@ -572,7 +572,7 @@ RectTransform:
   m_Father: {fileID: 378241435}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
+  m_AnchorMax: {x: 1, y: 1}
   m_AnchoredPosition: {x: 0, y: 0.09959984}
   m_SizeDelta: {x: 10, y: 5.9594}
   m_Pivot: {x: 0.5, y: 0.5}
@@ -1895,8 +1895,8 @@ RectTransform:
   m_Children: []
   m_Father: {fileID: 1954169653}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
+  m_AnchorMin: {x: 1, y: 0}
+  m_AnchorMax: {x: 1, y: 1}
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 20, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
@@ -11295,7 +11295,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!224 &1286072299
 RectTransform:
   m_ObjectHideFlags: 0
@@ -11866,7 +11866,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &1347552076
 RectTransform:
   m_ObjectHideFlags: 0
@@ -13393,7 +13393,7 @@ RectTransform:
   m_Father: {fileID: 1671269858}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
+  m_AnchorMax: {x: 1, y: 1}
   m_AnchoredPosition: {x: 0, y: 0.09959984}
   m_SizeDelta: {x: 10, y: 5.9594}
   m_Pivot: {x: 0.5, y: 0.5}
@@ -14018,8 +14018,8 @@ RectTransform:
   m_Children: []
   m_Father: {fileID: 603274939}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
+  m_AnchorMin: {x: 1, y: 0}
+  m_AnchorMax: {x: 1, y: 1}
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 20, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
@@ -16021,7 +16021,7 @@ RectTransform:
   m_Father: {fileID: 2001397784}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
+  m_AnchorMax: {x: 1, y: 1}
   m_AnchoredPosition: {x: 0, y: 0.09959984}
   m_SizeDelta: {x: 10, y: 5.9594}
   m_Pivot: {x: 0.5, y: 0.5}
@@ -16336,6 +16336,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: ResortEmpire.Runtime::SettingsMenuUI
   musicSlider: {fileID: 670657399}
   sfxSlider: {fileID: 1553096735}
+  uiSlider: {fileID: 480842186}
   vibrationToggle: {fileID: 136455209}
 --- !u!1 &1953884866
 GameObject:
@@ -16495,8 +16496,8 @@ RectTransform:
   m_Children: []
   m_Father: {fileID: 1686946521}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 0, y: 0}
+  m_AnchorMin: {x: 1, y: 0}
+  m_AnchorMax: {x: 1, y: 1}
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 20, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}

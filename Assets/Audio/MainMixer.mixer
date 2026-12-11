@@ -69,7 +69,7 @@ AudioMixerController:
   m_UpdateMode: 0
   m_ExposedParameters:
   - guid: 90cb3409d6b88f44684e4d8973fe6293
-    name: ButtonVolume
+    name: UIVolume
   - guid: f277bc2936111894b8aa138d1ddcfa14
     name: MusicVolume
   - guid: 6cb184fdd6819624f8cfdf99c429232b
