@@ -246,7 +246,7 @@ namespace ResortEmpire.Tests
             Assert.That(visit.TryAccept(service => service != ServiceType.Food || buildingReady), Is.True);
             VipRequest food = visit.Requests[0];
             Assert.That(food.IsMissingBuilding, Is.EqualTo(!buildingReady));
-            Assert.That(food.IsMissingChef, Is.EqualTo(!chefReady));
+            Assert.That(food.IsMissingStaff, Is.EqualTo(!chefReady));
             Assert.That(food.QualityCap, Is.EqualTo(60));
             Assert.That(visit.TryBoost(food, new CoinWallet(0)), Is.False);
             Assert.That(food.QualityCap, Is.EqualTo(60));
@@ -465,6 +465,55 @@ namespace ResortEmpire.Tests
             }
             finally
             {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+
+        [Test]
+        public void FacilityRequestIsOmittedUntilRegisteredAndCanBeUnlockedByReputation()
+        {
+            VipDefinition source = AssetDatabase.LoadAssetAtPath<VipDefinition>("Assets/Data/Vip/WeddingCouple.asset");
+            VipDefinition guest = UnityEngine.Object.Instantiate(source);
+            var root = new UnityEngine.GameObject("VIP Test Registry");
+            try
+            {
+                var registry = root.AddComponent<VipServiceRegistry>();
+                Assert.That(source.CreateRequests(registry).Length, Is.EqualTo(2));
+                var guestData = new SerializedObject(guest);
+                guestData.FindProperty("Requests").GetArrayElementAtIndex(2)
+                    .FindPropertyRelative("RegisteredFacility").stringValue = nameof(ServiceType.Relax);
+                guestData.ApplyModifiedPropertiesWithoutUndo();
+                Assert.That(guest.CreateRequests(registry).Length, Is.EqualTo(2));
+
+                var facility = new UnityEngine.GameObject("VIP Test Facility").AddComponent<VipFacility>();
+                facility.transform.SetParent(root.transform);
+                var facilityData = new SerializedObject(facility);
+                facilityData.FindProperty("Service").intValue = (int)ServiceType.Relax;
+                facilityData.FindProperty("UnlockReputation").intValue = 5;
+                facilityData.FindProperty("UnlockCoins").intValue = 40;
+                facilityData.ApplyModifiedPropertiesWithoutUndo();
+                var registryData = new SerializedObject(registry);
+                SerializedProperty facilities = registryData.FindProperty("Facilities");
+                facilities.arraySize = 1;
+                facilities.GetArrayElementAtIndex(0).objectReferenceValue = facility;
+                registryData.ApplyModifiedPropertiesWithoutUndo();
+
+                VipRequest[] requests = guest.CreateRequests(registry);
+                Assert.That(requests.Length, Is.EqualTo(3));
+                Assert.That(requests[2].Service, Is.EqualTo(ServiceType.Relax));
+                Assert.That(registry.IsAvailable(ServiceType.Relax), Is.False);
+                var wallet = new CoinWallet(50);
+                Assert.That(facility.TryPurchase(4, wallet), Is.False);
+                Assert.That(wallet.Balance, Is.EqualTo(50L));
+                Assert.That(facility.TryPurchase(5, wallet), Is.True);
+                Assert.That(facility.TryPurchase(5, wallet), Is.False);
+                Assert.That(wallet.Balance, Is.EqualTo(10L));
+                Assert.That(registry.IsAvailable(ServiceType.Relax), Is.True);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(guest);
                 UnityEngine.Object.DestroyImmediate(root);
             }
         }

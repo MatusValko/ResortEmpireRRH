@@ -27,13 +27,26 @@ namespace ResortEmpire.Economy
 
         public bool TryAdd(long amount)
         {
+            return TryAdd(amount, notify: true);
+        }
+
+
+        internal bool TryAdd(long amount, bool notify)
+        {
             if (amount <= 0 || amount > long.MaxValue - Balance)
                 return false;
 
             Balance += amount;
-            BalanceChanged?.Invoke(Balance);
+            if (notify)
+                PublishBalance();
 
             return true;
+        }
+
+
+        internal void PublishBalance()
+        {
+            BalanceChanged?.Invoke(Balance);
         }
 
 

@@ -13,6 +13,12 @@ MonoBehaviour:
   m_Name: TrialVipVisit
   m_EditorClassIdentifier: ResortEmpire.Runtime::ResortEmpire.Vip.VipVisitSettings
   SuccessfulWavesRequired: 3
+  Catalog: {fileID: 11400000, guid: 6fc4ff1a7ff74a7ca4838637b8ac4d8e, type: 2}
+  SuccessfulWavesBetweenVisits: 1
+  StaffPrices:
+    ChefCoins: 150
+    ButlerCoins: 600
+    CaptainCoins: 800
   DurationSeconds: 90
   BaseCoins: 2500
   StartingMaterials: 1

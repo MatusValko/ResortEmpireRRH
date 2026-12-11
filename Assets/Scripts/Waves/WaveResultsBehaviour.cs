@@ -98,7 +98,7 @@ namespace ResortEmpire.Waves
                     return false;
 
                 if (result.CompletedRequests > 0 && result.Rating >= WaveRating.ThreeStars)
-                    Waves.Vip?.RecordSuccessfulWave();
+                    Waves.Vip?.RecordSuccessfulWave(Economy.Reputation);
 
                 return true;
             }

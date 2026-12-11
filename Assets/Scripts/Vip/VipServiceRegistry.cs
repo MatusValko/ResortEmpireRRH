@@ -23,6 +23,15 @@ namespace ResortEmpire.Vip
         }
 
 
+        internal VipFacility FindPurchase()
+        {
+            if (!isActiveAndEnabled || Facilities == null)
+                return null;
+
+            return Array.Find(Facilities, facility => facility != null && facility.CanPurchase);
+        }
+
+
         private bool FindFacility(ServiceType service, bool availableOnly)
         {
             if (Facilities == null)
