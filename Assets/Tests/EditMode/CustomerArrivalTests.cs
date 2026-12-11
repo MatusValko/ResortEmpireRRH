@@ -169,6 +169,78 @@ namespace ResortEmpire.Tests
 
 
         [UnityTest]
+        public IEnumerator LateSuddenRushUnloadsAndBoardsSixMoreGuestsAfterTheBaseManifest()
+        {
+            yield return new EnterPlayMode();
+
+            WaveCatalog catalog = null;
+            var startField = typeof(WaveCatalog).GetField("SuddenRushStartSeconds", PrivateInstance);
+            void StartAtSecondWave(Scene scene, LoadSceneMode mode)
+            {
+                var waves = Object.FindFirstObjectByType<WaveControllerBehaviour>();
+                var catalogField = typeof(WaveControllerBehaviour).GetField("Catalog", PrivateInstance);
+                catalog = Object.Instantiate((WaveCatalog)catalogField.GetValue(waves));
+                startField.SetValue(catalog, float.MaxValue);
+                catalogField.SetValue(waves, catalog);
+                var controller = (WaveController)Activator.CreateInstance(typeof(WaveController), PrivateInstance, null,
+                    new object[] { catalog, 2 }, null);
+                typeof(WaveControllerBehaviour).GetProperty(nameof(WaveControllerBehaviour.Controller)).SetValue(waves, controller);
+            }
+
+            float previousCaptureDelta = Time.captureDeltaTime;
+            try
+            {
+                SceneManager.sceneLoaded += StartAtSecondWave;
+                yield return SceneManager.LoadSceneAsync("Game");
+                SceneManager.sceneLoaded -= StartAtSecondWave;
+                yield return null;
+
+                Time.captureDeltaTime = 0.02f;
+                var wave = Object.FindFirstObjectByType<WaveControllerBehaviour>().Controller;
+                var requests = Object.FindFirstObjectByType<RequestArrivalsBehaviour>();
+                var presentation = Object.FindFirstObjectByType<CustomerArrivalBehaviour>();
+                var results = Object.FindFirstObjectByType<WaveResultsBehaviour>();
+                var spawned = typeof(CustomerArrivalBehaviour).GetField("_spawned", PrivateInstance);
+                var boarded = typeof(CustomerArrivalBehaviour).GetField("_boarded", PrivateInstance);
+                var workers = Object.FindFirstObjectByType<WorkersManagers>();
+                var vacancy = workers.GetAvailableBuilding();
+                Assert.That(vacancy, Is.Not.Null);
+                requests.SuddenRushStarted += (target, _, _) => target.HasWorker = true;
+
+                Assert.That(wave.TryStartWave(), Is.True);
+                Assert.That(wave.TrySetSpeed(5), Is.True);
+                const int baseGuests = 38;
+                for (int frame = 0; frame < 6000 && ((int)spawned.GetValue(presentation) < baseGuests
+                    || requests.Arrivals.TotalGenerated < baseGuests); frame++)
+                    yield return null;
+
+                Assert.That(spawned.GetValue(presentation), Is.EqualTo(baseGuests));
+                Assert.That(requests.Arrivals.TotalGenerated, Is.EqualTo(baseGuests));
+                Assert.That(requests.Arrivals.ArrivalsComplete, Is.False);
+                startField.SetValue(catalog, (float)wave.ElapsedSeconds);
+
+                for (int frame = 0; frame < 6000 && wave.State != WaveState.WaveComplete; frame++)
+                    yield return null;
+
+                Assert.That(wave.State, Is.EqualTo(WaveState.WaveComplete));
+                Assert.That(spawned.GetValue(presentation), Is.EqualTo(44));
+                Assert.That(boarded.GetValue(presentation), Is.EqualTo(44));
+                Assert.That(results.Result?.PlannedRequests, Is.EqualTo(44));
+                Assert.That(results.Result?.CompletedRequests, Is.EqualTo(44));
+            }
+            finally
+            {
+                SceneManager.sceneLoaded -= StartAtSecondWave;
+                Time.captureDeltaTime = previousCaptureDelta;
+                if (catalog != null)
+                    Object.Destroy(catalog);
+            }
+
+            yield return new ExitPlayMode();
+        }
+
+
+        [UnityTest]
         public IEnumerator LateWavesWaitForAllGuestsAndForTheShipToReachBoatExit()
         {
             yield return new EnterPlayMode();

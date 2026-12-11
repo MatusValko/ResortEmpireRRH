@@ -13,6 +13,7 @@ GameObject:
   - component: {fileID: 1959762617328184409}
   - component: {fileID: 1630947869602153701}
   - component: {fileID: 3937902309313331872}
+  - component: {fileID: 3891646772125329336}
   m_Layer: 6
   m_Name: Worker
   m_TagString: Worker
@@ -133,6 +134,23 @@ MonoBehaviour:
   moveSpeed: 4.9
   rotationSpeed: 720
   state: 0
+--- !u!114 &3891646772125329336
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1742335980762162073}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e8fb9c2379fe7d441877cc7b5bc32048, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: ResortEmpire.Runtime::ResortEmpire.Appearance.NpcAppearance
+  Profile: {fileID: 11400000, guid: c7c8c67f1a96cef419d641c73bcd98b5, type: 2}
+  GenerateOnSpawn: 1
+  UseFixedSeed: 0
+  FixedSeed: 0
+  CurrentAppearance: 
 --- !u!1001 &9069354290570764166
 PrefabInstance:
   m_ObjectHideFlags: 0

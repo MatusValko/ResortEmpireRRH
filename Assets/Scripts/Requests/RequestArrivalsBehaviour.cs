@@ -1,5 +1,6 @@
 using System;
 
+using ResortEmpire.Buildings;
 using ResortEmpire.Services;
 using ResortEmpire.Waves;
 using UnityEngine;
@@ -14,13 +15,19 @@ namespace ResortEmpire.Requests
 
         [SerializeField] private ServiceDestination[] Destinations = Array.Empty<ServiceDestination>();
 
+        [SerializeField] private WorkersManagers Workers;
+
 
         private WaveController _wave;
+
+        private bool _suddenRushChecked;
 
 
         public RequestArrivals Arrivals { get; private set; }
 
         public RequestQueues Queues { get; private set; }
+
+        public event Action<ServiceBuildingBehaviour, int, float> SuddenRushStarted;
 
 
         private void OnEnable()
@@ -83,7 +90,8 @@ namespace ResortEmpire.Requests
                 return;
             }
 
-            Arrivals.Tick();
+            TryStartSuddenRush();
+            Arrivals.Tick(waitingForRush: _wave.CurrentWaveNumber == 2 && !_suddenRushChecked);
             Queues.DispatchBuildingQueues();
 
             if (_wave.State == WaveState.WaveActive)
@@ -109,8 +117,48 @@ namespace ResortEmpire.Requests
 
         private void OnWaveStarted()
         {
+            _suddenRushChecked = false;
             if (!Queues.TryBeginWave() || !Arrivals.TryBeginWave())
                 DisableWithError("Could not begin arrivals for the selected wave.");
+        }
+
+
+        private void TryStartSuddenRush()
+        {
+            if (_suddenRushChecked || _wave.CurrentWaveNumber != 2 || _wave.State != WaveState.WaveActive)
+                return;
+
+            var rush = Waves.Settings.SuddenRush;
+            if (_wave.ElapsedSeconds < rush.StartSeconds)
+                return;
+
+            _suddenRushChecked = true;
+            if (Workers == null)
+            {
+                Debug.LogWarning("Sudden Rush skipped: Workers is not assigned on RequestArrivalsBehaviour.", this);
+                return;
+            }
+
+            ServiceBuildingBehaviour target = Workers.GetAvailableBuilding();
+            if (target == null)
+                return;
+
+            if (target.Destination == null)
+            {
+                Debug.LogWarning($"Sudden Rush skipped: '{target.name}' has no service destination.", target);
+                return;
+            }
+
+            ServiceType service = target.Destination.Service;
+            if (!Arrivals.TryScheduleRush(service, rush.RequestCount, rush.DurationSeconds))
+            {
+                Debug.LogWarning($"Sudden Rush skipped at '{target.name}': could not schedule {rush.RequestCount} extra "
+                    + $"{service} requests over {rush.DurationSeconds:g}s (per-service limit: {WaveDefinition.MaxRequestsPerService}).", target);
+                return;
+            }
+
+            Debug.Log($"Sudden Rush started at {target.name} ({_wave.ElapsedSeconds:F1}s).", target);
+            SuddenRushStarted?.Invoke(target, rush.RequestCount, rush.DurationSeconds);
         }
 
 

@@ -76,7 +76,7 @@ namespace ResortEmpire.Waves
                 throw new ArgumentException("Only completed requests contribute to wave satisfaction.", nameof(record));
 
             ServiceType service = record.Queued.Request.Service;
-            if (!Enum.IsDefined(typeof(ServiceType), service))
+            if (!WaveDefinition.SupportedServices.Contains(service))
                 throw new ArgumentOutOfRangeException(nameof(record), "Unknown service type.");
 
             double waitingSeconds = record.WaitingDurationSeconds;

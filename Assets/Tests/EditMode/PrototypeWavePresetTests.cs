@@ -1,5 +1,3 @@
-using System;
-
 using NUnit.Framework;
 using ResortEmpire.Services;
 using ResortEmpire.Waves;
@@ -34,7 +32,7 @@ namespace ResortEmpire.Tests
                 WaveDefinition definition = catalog.GetWave(wave);
                 Assert.That(definition.ArrivalDurationSeconds, Is.EqualTo(90f));
 
-                foreach (ServiceType service in Enum.GetValues(typeof(ServiceType)))
+                foreach (ServiceType service in WaveDefinition.SupportedServices)
                     Assert.That(definition.GetRequestCount(service), Is.EqualTo(counts[wave - 1, (int)service]), $"Wave {wave}, {service}");
             }
         }

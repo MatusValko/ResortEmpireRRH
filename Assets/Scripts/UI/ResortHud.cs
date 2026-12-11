@@ -5,6 +5,7 @@ using ResortEmpire.Buildings;
 using ResortEmpire.Economy;
 using ResortEmpire.Requests;
 using ResortEmpire.Services;
+using ResortEmpire.Vip;
 using ResortEmpire.Waves;
 using TMPro;
 using UnityEngine;
@@ -24,6 +25,7 @@ namespace ResortEmpire.UI
         private static readonly Color Track = new Color32(217, 225, 217, 255);
         private static readonly Color PressedSpeed = new Color32(220, 220, 215, 255);
         private static readonly int[] WaveSpeeds = { 1, 2, 5 };
+        private const double MinimumRushNoticeSeconds = 5d;
 
         private sealed class Row
         {
@@ -43,6 +45,7 @@ namespace ResortEmpire.UI
         private readonly LandscapeLayout _layout;
         private readonly ResortWindows _windows;
         private readonly WaveController _wave;
+        private readonly VipHudView _vipHud;
         private readonly RequestArrivalsBehaviour _requests;
         private readonly WorkersManagers _workers;
         private readonly EconomyBehaviour _economy;
@@ -52,6 +55,8 @@ namespace ResortEmpire.UI
         private readonly List<Row> _rows = new();
         private readonly List<ServiceStatusView> _mapViews = new();
         private readonly List<(CanvasGroup Group, float Alpha, bool BlocksRaycasts)> _legacy = new();
+        private readonly GameObject _legacyAlert;
+        private readonly bool _legacyAlertWasActive;
         private readonly RectTransform _wavePanel;
         private readonly RectTransform _speedControls;
         private readonly RectTransform _sheet;
@@ -68,21 +73,31 @@ namespace ResortEmpire.UI
         private readonly TMP_Text _upgradeText;
         private readonly Transform _start;
         private readonly RectTransform _arrivalProgress;
+        private readonly OverloadAlerts _overloadAlerts;
+        private readonly bool[] _overloaded;
+        private readonly bool[] _canHelp;
+        private readonly RectTransform _alert;
+        private readonly TMP_Text _alertTitle;
 
         private Row _selected;
+        private ServiceBuildingBehaviour _rushTarget;
+        private double _rushNoticeUntil;
+        private double _rushNoticeSecondsRemaining;
+        private double? _rushNoticeVisibleSince;
         private bool _enabled;
         private bool _waveVisible;
         private float _slide;
         private float _refreshAt;
 
 
-        internal ResortHud(LandscapeLayout layout, ResortWindows windows, WaveController wave,
-            RequestArrivalsBehaviour requests, WorkersManagers workers, EconomyBehaviour economy,
+        internal ResortHud(LandscapeLayout layout, ResortWindows windows, WaveController wave, VipVisit vip,
+            VipServiceRegistry vipServices, VipHudView vipHud, RequestArrivalsBehaviour requests, WorkersManagers workers, EconomyBehaviour economy,
             EnergyBoostsBehaviour boosts, TMP_FontAsset fallbackFont)
         {
             _layout = layout;
             _windows = windows;
             _wave = wave;
+            _vipHud = vipHud;
             _requests = requests;
             _workers = workers;
             _economy = economy;
@@ -95,7 +110,9 @@ namespace ResortEmpire.UI
             _start = area.Find("StartWaveButton");
             AddLegacyGroup(area.Find("ServiceStatisticsScroll"));
             AddLegacyGroup(area.Find("WorkerControls"));
-            AddLegacyGroup(area.Find("OverloadAlert"));
+            Transform legacyAlert = area.Find("OverloadAlert");
+            _legacyAlert = legacyAlert != null ? legacyAlert.gameObject : null;
+            _legacyAlertWasActive = _legacyAlert != null && _legacyAlert.activeSelf;
 
             _wavePanel = Box(area, "Active Wave HUD", Panel, true);
             _wavePanel.anchorMin = new Vector2(1f, 0f);
@@ -162,7 +179,26 @@ namespace ResortEmpire.UI
                 label.fontSizeMax *= scale;
             }
 
+            _overloadAlerts = new OverloadAlerts(_rows.Count);
+            _overloaded = new bool[_rows.Count];
+            _canHelp = new bool[_rows.Count];
+            _alert = Box(area, "Wave Notification", Surface);
+            _alert.anchorMin = Vector2.zero;
+            _alert.anchorMax = Vector2.zero;
+            _alert.pivot = Vector2.zero;
+            _alert.anchoredPosition = new Vector2(18f, 18f);
+            _alertTitle = Text(_alert, "Title", string.Empty, 32, 18, TextAlignmentOptions.MidlineLeft);
+            Place(_alertTitle.rectTransform, 0.04f, 0.12f, 0.96f, 0.88f);
+            _alert.gameObject.SetActive(false);
+
             _speedControls = AddSpeedControls(area);
+
+            if (_vipHud != null)
+            {
+                _vipHud.transform.SetAsLastSibling();
+                _vipHud.Bind(this, layout, windows, wave, vip, vipServices, economy);
+            }
+
             foreach (ServiceStatusView view in UnityEngine.Object.FindObjectsByType<ServiceStatusView>(FindObjectsSortMode.None))
                 InstallMapBadge(view);
 
@@ -179,6 +215,8 @@ namespace ResortEmpire.UI
 
             _enabled = enabled;
             _workers.OnBuildingTapped = enabled ? TapBuilding : null;
+            if (_legacyAlert != null)
+                _legacyAlert.SetActive(!enabled && _legacyAlertWasActive);
             foreach (var legacy in _legacy)
             {
                 if (legacy.Group == null) continue;
@@ -193,14 +231,22 @@ namespace ResortEmpire.UI
 
             if (enabled)
             {
+                _requests.SuddenRushStarted += OnSuddenRushStarted;
+                _workers.WorkerAssigned += OnWorkerAssigned;
+                _wave.WaveStarted += OnWaveStarted;
                 _layout.SetWavePanelProgress(_slide);
                 return;
             }
 
+            _requests.SuddenRushStarted -= OnSuddenRushStarted;
+            _workers.WorkerAssigned -= OnWorkerAssigned;
+            _wave.WaveStarted -= OnWaveStarted;
+            HideAlert();
             if (_sheet != null) CloseBuilding();
             if (_wavePanel != null) _wavePanel.gameObject.SetActive(false);
             _speedControls.gameObject.SetActive(false);
             if (_start != null) _start.gameObject.SetActive(true);
+            _vipHud?.Hide();
             if (_layout != null && _layout.HudArea != null) _layout.RestoreLegacyFraming();
         }
 
@@ -228,13 +274,115 @@ namespace ResortEmpire.UI
                 RefreshSpeedControls();
 
             _layout.SetWavePanelProgress(reveal);
+            _alert.sizeDelta = new Vector2(Mathf.Clamp(_layout.HudArea.rect.width - width - 36f, 0f, 460f), 76f);
+            if (_wave.State != WaveState.WaveActive || !_windows.CanMoveWorkers)
+                HideAlert();
 
-            if (Time.unscaledTime < _refreshAt)
+            bool refreshDetails = Time.unscaledTime >= _refreshAt;
+            _vipHud?.Refresh(refreshDetails);
+            if (!refreshDetails)
                 return;
 
             _refreshAt = Time.unscaledTime + 0.1f;
+            if (_wave.State == WaveState.WaveActive && _windows.CanMoveWorkers)
+                RefreshAlert();
             if (_waveVisible) RefreshWavePanel();
             if (_selected != null) RefreshSheet();
+        }
+
+
+        private void OnWaveStarted()
+        {
+            _vipHud?.DeferPendingOffer();
+            _rushTarget = null;
+            _rushNoticeVisibleSince = null;
+            _overloadAlerts.Reset();
+            _refreshAt = 0f;
+        }
+
+
+        private void OnSuddenRushStarted(ServiceBuildingBehaviour target, int requestCount, float duration)
+        {
+            _rushTarget = target;
+            _rushNoticeUntil = _wave.ElapsedSeconds + duration;
+            _rushNoticeSecondsRemaining = MinimumRushNoticeSeconds;
+            _rushNoticeVisibleSince = null;
+            _refreshAt = 0f;
+        }
+
+
+        private void OnWorkerAssigned(Worker worker, ServiceBuildingBehaviour previous, ServiceBuildingBehaviour target)
+        {
+            if (target != null && target == _rushTarget)
+                DismissRushNotice();
+        }
+
+
+        private void RefreshAlert()
+        {
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                ServiceBuildingBehaviour building = _rows[i].Building;
+                _overloaded[i] = _boosts != null && _boosts.IsOverloaded(building);
+                _canHelp[i] = _overloaded[i] && (CanMoveWorkerToAlert(building) || CanUseBoost(_boosts.GetOffer(building)));
+            }
+
+            int current = _overloadAlerts.Refresh(_overloaded, _canHelp);
+            if (_rushTarget != null)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                _rushNoticeVisibleSince ??= now;
+                if (_wave.ElapsedSeconds >= _rushNoticeUntil
+                    && now - _rushNoticeVisibleSince.Value >= _rushNoticeSecondsRemaining)
+                {
+                    _rushTarget = null;
+                    _rushNoticeVisibleSince = null;
+                }
+            }
+
+            bool isRush = _rushTarget != null;
+            ServiceBuildingBehaviour target = isRush ? _rushTarget : current >= 0 ? _rows[current].Building : null;
+            _alert.gameObject.SetActive(target != null);
+            if (target == null)
+                return;
+
+            string location = AlertLocation(target.Destination.Service);
+            _alertTitle.text = isRush ? $"Náhly nával {location}!" : $"Rad {location} sa predlžuje";
+        }
+
+
+        private bool CanMoveWorkerToAlert(ServiceBuildingBehaviour target)
+        {
+            return _workers.CanAssignWorker(target) && _rows.Exists(row => IsAlertDonor(row.Building, target));
+        }
+
+
+        private static bool IsAlertDonor(ServiceBuildingBehaviour building, ServiceBuildingBehaviour target)
+        {
+            return building != target && building.Destination.IsAvailable
+                && building.assignedWorker != null && building.assignedWorker.isActiveAndEnabled;
+        }
+
+
+        private void DismissRushNotice()
+        {
+            _rushTarget = null;
+            _rushNoticeVisibleSince = null;
+            _alert.gameObject.SetActive(false);
+            _refreshAt = 0f;
+        }
+
+
+        private void HideAlert()
+        {
+            if (_rushNoticeVisibleSince.HasValue)
+            {
+                double visibleSeconds = Time.realtimeSinceStartupAsDouble - _rushNoticeVisibleSince.Value;
+                _rushNoticeSecondsRemaining = Math.Max(0d, _rushNoticeSecondsRemaining - visibleSeconds);
+                _rushNoticeVisibleSince = null;
+            }
+
+            _alert.gameObject.SetActive(false);
         }
 
 
@@ -466,24 +614,33 @@ namespace ResortEmpire.UI
         {
             BoostOffer offer = _boosts != null ? _boosts.GetOffer(row.Building) : BoostOffer.None;
             row.Boost.gameObject.SetActive(offer != BoostOffer.None);
-            row.Boost.interactable = offer is BoostOffer.Boost or BoostOffer.WatchAd;
-            row.BoostText.text = offer switch
-            {
-                BoostOffer.Boost => $"Zrýchliť · {_boosts.BoostCost}",
-                BoostOffer.WatchAd => $"Reklama +{_boosts.AdEnergy}",
-                BoostOffer.Running => $"{Mathf.CeilToInt(_boosts.GetRemainingSeconds(row.Building))} s",
-                _ => string.Empty
-            };
+            row.Boost.interactable = CanUseBoost(offer);
+            row.BoostText.text = BoostCaption(offer, row.Building);
         }
+
+
+        private static bool CanUseBoost(BoostOffer offer) => offer is BoostOffer.Boost or BoostOffer.WatchAd;
+
+
+        private string BoostCaption(BoostOffer offer, ServiceBuildingBehaviour building) => offer switch
+        {
+            BoostOffer.Boost => $"Zrýchliť · {_boosts.BoostCost}",
+            BoostOffer.WatchAd => $"Reklama +{_boosts.AdEnergy}",
+            BoostOffer.Running => $"{Mathf.CeilToInt(_boosts.GetRemainingSeconds(building))} s",
+            _ => string.Empty
+        };
 
 
         private void UseBoost(ServiceBuildingBehaviour building)
         {
-            if (_boosts == null || _wave.State != WaveState.WaveActive) return;
+            if (_boosts == null || _wave.State != WaveState.WaveActive)
+                return;
+
             switch (_boosts.GetOffer(building))
             {
                 case BoostOffer.Boost:
-                    _boosts.TryBoost(building);
+                    if (_boosts.TryBoost(building) && building == _rushTarget)
+                        DismissRushNotice();
                     break;
                 case BoostOffer.WatchAd:
                     _boosts.TryWatchAd();
@@ -544,7 +701,7 @@ namespace ResortEmpire.UI
         }
 
 
-        private static string DisplayName(ServiceType service) => service switch
+        internal static string DisplayName(ServiceType service) => service switch
         {
             ServiceType.Rooms => "Recepcia",
             ServiceType.Food => "Reštaurácia",
@@ -552,6 +709,17 @@ namespace ResortEmpire.UI
             ServiceType.Relax => "Bazén",
             ServiceType.OceanView => "Bungalovy",
             _ => service.ToString()
+        };
+
+
+        private static string AlertLocation(ServiceType service) => service switch
+        {
+            ServiceType.Rooms => "na recepcii",
+            ServiceType.Food => "v reštaurácii",
+            ServiceType.Drinks => "v bare Beach Bar",
+            ServiceType.Relax => "pri bazéne",
+            ServiceType.OceanView => "v bungalovoch",
+            _ => string.Empty
         };
 
 

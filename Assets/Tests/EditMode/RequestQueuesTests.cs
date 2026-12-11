@@ -55,7 +55,7 @@ namespace ResortEmpire.Tests
             _wave = new WaveController(_catalog);
             _requests = new List<RequestArrival>();
             _delivered = new List<QueuedRequest>();
-            _places = Enum.GetValues(typeof(ServiceType)).Cast<ServiceType>().ToDictionary(service => service, _ => 0);
+            _places = WaveDefinition.SupportedServices.ToDictionary(service => service, _ => 0);
             _onTryAccept = null;
             _throwBeforeAccept = false;
             _queues = new RequestQueues(_wave, TryDeliver);

@@ -61,3 +61,6 @@ MonoBehaviour:
     Drinks: 35
     Relax: 25
     OceanView: 16
+  SuddenRushStartSeconds: 45
+  SuddenRushRequestCount: 6
+  SuddenRushDurationSeconds: 10

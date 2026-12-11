@@ -203,7 +203,7 @@ namespace ResortEmpire.Economy
                     return false;
                 }
 
-                if (!Enum.IsDefined(typeof(ServiceType), Rewards[i].RewardedService))
+                if (!WaveDefinition.SupportedServices.Contains(Rewards[i].RewardedService))
                 {
                     error = $"Reward {i + 1} has an unknown service type.";
 
@@ -218,7 +218,7 @@ namespace ResortEmpire.Economy
                 }
             }
 
-            foreach (ServiceType service in Enum.GetValues(typeof(ServiceType)))
+            foreach (ServiceType service in WaveDefinition.SupportedServices)
             {
                 int count = 0;
                 for (int i = 0; i < Rewards.Length; i++)
