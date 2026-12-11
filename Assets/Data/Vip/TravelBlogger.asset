@@ -1,0 +1,48 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 12510856f3004c76ac7dac1f6c63766c, type: 3}
+  m_Name: TravelBlogger
+  m_EditorClassIdentifier: ResortEmpire.Runtime::ResortEmpire.Vip.VipDefinition
+  GuestName: "Travel Blogger"
+  Difficulty: "Nízka náročnosť"
+  MinimumReputation: 0
+  VisitDuration: 90
+  BaseCoins: 2500
+  BonusCoins: 150
+  PerfectStayBonusCoins: 0
+  AdditionalRewards:
+    Reputation: 2
+    Energy: 1
+    Materials: 1
+    ResortValue: 15
+  Requests:
+  - RequestName: "Degustácia v reštaurácii"
+    Service: 1
+    RegisteredFacility: ""
+    DurationSeconds: 14
+    StaffRole: 1
+    UsesMaterials: 1
+    Bonus: 0
+  - RequestName: "Nápoje v Beach Bare"
+    Service: 2
+    RegisteredFacility: ""
+    DurationSeconds: 12
+    StaffRole: 0
+    UsesMaterials: 0
+    Bonus: 0
+  - RequestName: "Fotografie pri bazéne"
+    Service: 3
+    RegisteredFacility: ""
+    DurationSeconds: 16
+    StaffRole: 0
+    UsesMaterials: 1
+    Bonus: 1

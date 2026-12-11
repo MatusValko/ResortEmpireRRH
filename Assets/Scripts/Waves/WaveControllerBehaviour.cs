@@ -59,8 +59,8 @@ namespace ResortEmpire.Waves
 #endif
             if (VipSettings != null)
             {
-                Vip = VipSettings.CreateVisit();
                 VipServices = GetComponent<VipServiceRegistry>();
+                Vip = VipSettings.CreateVisit(VipServices);
             }
         }
 

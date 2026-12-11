@@ -1,4 +1,5 @@
 using ResortEmpire.Requests;
+using ResortEmpire.Vip;
 using ResortEmpire.Waves;
 using UnityEngine;
 
@@ -31,6 +32,8 @@ namespace ResortEmpire.Economy
         public CoinWallet Energy { get; private set; }
 
         public long ResortValue { get; private set; }
+
+        public long Reputation { get; private set; }
 
         public bool CanClaimWaveReward => !_isClaiming && _wave != null && _wave.CanConfirmResult
             && _claimedWaveNumber != _wave.CurrentWaveNumber;
@@ -135,6 +138,48 @@ namespace ResortEmpire.Economy
                     Energy.TryAdd(result.EnergyReward);
                 if (result.CoinsReward > 0)
                     Wallet.TryAdd(result.CoinsReward);
+
+                return true;
+            }
+            finally
+            {
+                _isClaiming = false;
+            }
+        }
+
+
+        internal bool TryClaimVipReward(VipVisit visit)
+        {
+            if (_isClaiming || visit == null || Waves == null || visit != Waves.Vip)
+                return false;
+
+            return visit.TryGrantReward(result => GrantVipReward(visit, result));
+        }
+
+
+        private bool GrantVipReward(VipVisit visit, VipResult result)
+        {
+            VipAdditionalRewards extra = result.AdditionalRewards;
+            if (Wallet == null || Energy == null || result.TotalCoins > long.MaxValue - Wallet.Balance
+                || extra.EnergyGain > long.MaxValue - Energy.Balance || extra.MaterialsGain > long.MaxValue - visit.Materials
+                || extra.ReputationGain > long.MaxValue - Reputation || extra.ResortValueGain > long.MaxValue - ResortValue)
+                return false;
+
+            _isClaiming = true;
+            try
+            {
+                Reputation += extra.ReputationGain;
+                ResortValue += extra.ResortValueGain;
+                visit.AddMaterials(extra.MaterialsGain);
+                // Commit every balance before a UI or gameplay listener can react to one of them.
+                if (result.TotalCoins > 0)
+                    Wallet.TryAdd(result.TotalCoins, notify: false);
+                if (extra.EnergyGain > 0)
+                    Energy.TryAdd(extra.EnergyGain, notify: false);
+                if (result.TotalCoins > 0)
+                    Wallet.PublishBalance();
+                if (extra.EnergyGain > 0)
+                    Energy.PublishBalance();
 
                 return true;
             }

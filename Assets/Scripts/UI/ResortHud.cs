@@ -701,7 +701,7 @@ namespace ResortEmpire.UI
         }
 
 
-        internal static string DisplayName(ServiceType service) => service switch
+        private static string DisplayName(ServiceType service) => service switch
         {
             ServiceType.Rooms => "Recepcia",
             ServiceType.Food => "Reštaurácia",

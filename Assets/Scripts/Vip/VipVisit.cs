@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 using ResortEmpire.Economy;
 using ResortEmpire.Services;
@@ -16,19 +17,31 @@ namespace ResortEmpire.Vip
 
     public sealed class VipVisit
     {
-        private readonly VipRequest[] _requests;
+        private VipRequest[] _requests;
 
         private readonly VipRequestTuning _requestTuning;
 
+        private readonly VipCatalog _catalog;
+
+        private readonly VipServiceRegistry _registry;
+
+        private readonly VipStaffPrices _staffPrices;
+
+        private readonly HashSet<VipStaffRole> _staff = new();
+
         private readonly int _successfulWavesRequired;
 
-        private readonly int _baseCoins;
+        private readonly int _wavesBetweenVisits;
+
+        private int _baseCoins;
 
         private readonly int _startingMaterials;
 
-        private readonly int _perfectStayBonusCoins;
+        private int _perfectStayBonusCoins;
 
-        private readonly bool _chefAvailable;
+        private VipDefinition _guest;
+
+        private int _nextGuestIndex;
 
         private int _successfulWaves;
 
@@ -38,17 +51,20 @@ namespace ResortEmpire.Vip
 
 
         internal ReadOnlySpan<VipRequest> Requests => _requests;
-        internal int Materials { get; private set; }
+        internal long Materials { get; private set; }
         internal int MaterialRefillCoins { get; }
-        internal int BonusCoins { get; }
+        internal int BonusCoins { get; private set; }
         internal int EnergyCost => _requestTuning.EnergyCost;
-        internal bool ChefAvailable => _chefAvailable;
+        internal bool HasCatalog => _catalog != null;
+        internal string GuestName => _guest != null ? _guest.DisplayName : "Travel Blogger";
+        internal string Difficulty => _guest != null ? _guest.DifficultyLabel : "Nízka náročnosť";
+        internal int ReputationReward => _guest != null ? _guest.Rewards.ReputationGain : 0;
         internal bool AllRequiredCompleted => Array.TrueForAll(_requests, request =>
             request.IsBonus || request.State == VipRequestState.Completed);
-        public float DurationSeconds { get; }
+        public float DurationSeconds { get; private set; }
         public float RemainingSeconds { get; private set; }
-        public long MinimumCoins { get; }
-        public long MaximumCoins { get; }
+        public long MinimumCoins { get; private set; }
+        public long MaximumCoins { get; private set; }
         public VipVisitState State { get; private set; }
         public bool HasOffer => State is VipVisitState.Offered or VipVisitState.Deferred;
         public VipResult? Result { get; private set; }
@@ -79,38 +95,103 @@ namespace ResortEmpire.Vip
             _baseCoins = baseCoins;
             _startingMaterials = startingMaterials;
             _perfectStayBonusCoins = perfectStayBonusCoins;
-            _chefAvailable = chefAvailable;
+            if (chefAvailable)
+                _staff.Add(VipStaffRole.Chef);
+
             _requestTuning = requestTuning;
+            _staffPrices = new VipStaffPrices();
             _requests = requestTuning.CreateRequests();
+            _wavesBetweenVisits = successfulWavesRequired;
             Materials = startingMaterials;
             MaterialRefillCoins = materialRefillCoins;
             BonusCoins = bonusCoins;
             DurationSeconds = durationSeconds;
-            MinimumCoins = VipResult.Calculate(stackalloc decimal[] { 0m }, baseCoins).Coins;
-            MaximumCoins = VipResult.Calculate(stackalloc decimal[] { 100m }, baseCoins, bonusCoins, perfectStayBonusCoins).TotalCoins;
+            UpdateRewardRange();
             RefreshMaterialReadiness();
         }
 
 
-        public void RecordSuccessfulWave()
+        internal VipVisit(int firstWaves, int wavesBetweenVisits, int startingMaterials, int materialRefillCoins,
+            VipRequestTuning tuning, VipCatalog catalog, VipServiceRegistry registry, VipStaffPrices staffPrices)
+        {
+            _successfulWavesRequired = firstWaves;
+            _wavesBetweenVisits = wavesBetweenVisits;
+            _catalog = catalog;
+            _registry = registry;
+            _staffPrices = staffPrices;
+            _requestTuning = tuning;
+            Materials = startingMaterials;
+            MaterialRefillCoins = materialRefillCoins;
+            _requests = Array.Empty<VipRequest>();
+        }
+
+
+        public void RecordSuccessfulWave(long reputation = 0)
         {
             bool waitingForGuest = State == VipVisitState.Unavailable || (State == VipVisitState.Completed && RewardClaimed);
             if (!waitingForGuest || _walletTransactionInProgress)
                 return;
 
-            if (++_successfulWaves < _successfulWavesRequired)
+            int requiredWaves = _guest != null ? _wavesBetweenVisits : _successfulWavesRequired;
+            if (_successfulWaves < requiredWaves)
+                _successfulWaves++;
+            if (_successfulWaves < requiredWaves)
                 return;
+
+            if (_catalog != null)
+            {
+                VipDefinition guest = _catalog.SelectGuest(reputation, ref _nextGuestIndex);
+                if (guest == null)
+                    return;
+
+                _guest = guest;
+                _requests = guest.CreateRequests(_registry);
+                DurationSeconds = guest.DurationSeconds;
+                _baseCoins = guest.Coins;
+                BonusCoins = Array.Exists(_requests, request => request.IsBonus) ? guest.OptionalCoins : 0;
+                _perfectStayBonusCoins = guest.PerfectCoins;
+                UpdateRewardRange();
+            }
+            else
+            {
+                Materials = _startingMaterials;
+                foreach (VipRequest request in _requests)
+                    request.Reset();
+            }
 
             _successfulWaves = 0;
             RemainingSeconds = 0f;
             Result = null;
             RewardClaimed = false;
-            Materials = _startingMaterials;
-            foreach (VipRequest request in _requests)
-                request.Reset();
-
             RefreshMaterialReadiness();
             State = VipVisitState.Offered;
+        }
+
+
+        private void UpdateRewardRange()
+        {
+            MinimumCoins = VipResult.Calculate(stackalloc decimal[] { 0m }, _baseCoins).Coins;
+            MaximumCoins = VipResult.Calculate(stackalloc decimal[] { 100m }, _baseCoins, BonusCoins, _perfectStayBonusCoins).TotalCoins;
+        }
+
+
+        internal int? NextReputationThreshold(long reputation) => _catalog?.NextReputationThreshold(reputation);
+
+
+        internal bool HasStaff(VipStaffRole role) => role == VipStaffRole.None || _staff.Contains(role);
+
+
+        internal int HirePrice(VipStaffRole role) => _staffPrices.GetCost(role);
+
+
+        internal bool TryHire(VipStaffRole role, CoinWallet coins)
+        {
+            int price = HirePrice(role);
+            if (_paused || _walletTransactionInProgress || State == VipVisitState.Active || HasStaff(role)
+                || price <= 0 || !TrySpend(coins, price))
+                return false;
+
+            return _staff.Add(role);
         }
 
 
@@ -140,7 +221,7 @@ namespace ResortEmpire.Vip
                 return false;
 
             foreach (VipRequest request in _requests)
-                request.AssessReadiness(isBuildingAvailable(request.Service), _chefAvailable, _requestTuning.QualityCap);
+                request.AssessReadiness(isBuildingAvailable(request.Service), HasStaff(request.StaffRole), _requestTuning.QualityCap);
 
             RemainingSeconds = DurationSeconds;
             State = VipVisitState.Active;
@@ -159,12 +240,24 @@ namespace ResortEmpire.Vip
             if (!CanActOn(request) || request.State != VipRequestState.Missing)
                 return false;
 
-            if (!TrySpend(coins, MaterialRefillCoins))
+            return TryBuyMaterial(coins);
+        }
+
+
+        internal bool TryBuyMaterial(CoinWallet coins)
+        {
+            if (_paused || _walletTransactionInProgress || Materials == long.MaxValue || !TrySpend(coins, MaterialRefillCoins))
                 return false;
 
-            Materials++;
-            RefreshMaterialReadiness();
+            AddMaterials(1);
             return true;
+        }
+
+
+        internal void AddMaterials(int amount)
+        {
+            Materials += amount;
+            RefreshMaterialReadiness();
         }
 
 
@@ -191,7 +284,7 @@ namespace ResortEmpire.Vip
 
         private void RefreshMaterialReadiness()
         {
-            int available = Materials;
+            long available = Materials;
             // Reserve stock in board order. Required requests come before the bonus.
             foreach (VipRequest request in _requests)
             {
@@ -268,7 +361,8 @@ namespace ResortEmpire.Vip
                     bonusCoins = BonusCoins;
             }
 
-            return VipResult.Calculate(requiredQualities[..requiredCount], _baseCoins, bonusCoins, _perfectStayBonusCoins);
+            VipAdditionalRewards extra = _guest != null ? _guest.Rewards : default;
+            return VipResult.Calculate(requiredQualities[..requiredCount], _baseCoins, bonusCoins, _perfectStayBonusCoins, extra);
         }
 
 
@@ -286,8 +380,13 @@ namespace ResortEmpire.Vip
 
         internal bool TryClaimReward(CoinWallet wallet)
         {
-            if (RewardClaimed || Result is not VipResult result || wallet == null
-                || result.TotalCoins > long.MaxValue - wallet.Balance)
+            return TryGrantReward(result => wallet != null && (result.TotalCoins == 0 || wallet.TryAdd(result.TotalCoins)));
+        }
+
+
+        internal bool TryGrantReward(Func<VipResult, bool> grant)
+        {
+            if (_walletTransactionInProgress || RewardClaimed || Result is not VipResult result)
                 return false;
 
             // BalanceChanged listeners can call back into the visit before TryAdd returns.
@@ -295,7 +394,7 @@ namespace ResortEmpire.Vip
             _walletTransactionInProgress = true;
             try
             {
-                if (result.TotalCoins == 0 || wallet.TryAdd(result.TotalCoins))
+                if (grant(result))
                     return true;
 
                 RewardClaimed = false;

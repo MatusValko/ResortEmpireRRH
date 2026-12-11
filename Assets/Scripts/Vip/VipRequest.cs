@@ -25,9 +25,9 @@ namespace ResortEmpire.Vip
         public ServiceType Service { get; }
         public bool IsBonus { get; }
         public bool UsesMaterials { get; }
-        public bool RequiresChef { get; }
+        public VipStaffRole StaffRole { get; }
         public bool IsMissingBuilding { get; private set; }
-        public bool IsMissingChef { get; private set; }
+        public bool IsMissingStaff { get; private set; }
         public int QualityCap { get; private set; } = 100;
         public int CompletedQuality => State == VipRequestState.Completed ? QualityCap : 0;
         public float RemainingSeconds { get; private set; }
@@ -37,22 +37,22 @@ namespace ResortEmpire.Vip
 
 
         public VipRequest(string name, ServiceType service, float durationSeconds, bool usesMaterials = false,
-            bool requiresChef = false, bool isBonus = false)
+            VipStaffRole staffRole = VipStaffRole.None, bool isBonus = false)
         {
             Name = name;
             Service = service;
             _durationSeconds = durationSeconds;
             UsesMaterials = usesMaterials;
-            RequiresChef = requiresChef;
+            StaffRole = staffRole;
             IsBonus = isBonus;
         }
 
 
-        internal void AssessReadiness(bool buildingAvailable, bool chefAvailable, int missingReadinessCap)
+        internal void AssessReadiness(bool buildingAvailable, bool staffAvailable, int missingReadinessCap)
         {
             IsMissingBuilding = !buildingAvailable;
-            IsMissingChef = RequiresChef && !chefAvailable;
-            QualityCap = IsMissingBuilding || IsMissingChef ? missingReadinessCap : 100;
+            IsMissingStaff = StaffRole != VipStaffRole.None && !staffAvailable;
+            QualityCap = IsMissingBuilding || IsMissingStaff ? missingReadinessCap : 100;
         }
 
 
@@ -61,7 +61,7 @@ namespace ResortEmpire.Vip
             _speedBoostUsed = false;
             _qualityBoostUsed = false;
             IsMissingBuilding = false;
-            IsMissingChef = false;
+            IsMissingStaff = false;
             QualityCap = 100;
             RemainingSeconds = 0f;
             State = VipRequestState.Ready;

@@ -16,6 +16,7 @@ namespace ResortEmpire.UI
         [Serializable]
         private sealed class VipRow
         {
+            public TMP_Text Heading;
             public TMP_Text Status;
             public Button Action;
             public TMP_Text ActionLabel;
@@ -23,14 +24,17 @@ namespace ResortEmpire.UI
             public TMP_Text EnergyLabel;
 
             [NonSerialized] public VipRequest Request;
+            [NonSerialized] public VipStaffRole StaffRole;
         }
 
         [Header("VIP Access")]
         [SerializeField] private Button AccessButton;
         [SerializeField] private TMP_Text AccessText;
+        [SerializeField] private Button PreparationButton;
 
         [Header("S6 · VIP Offer")]
         [SerializeField] private GameObject Offer;
+        [SerializeField] private TMP_Text OfferHeading;
         [SerializeField] private TMP_Text OfferDetails;
         [SerializeField] private Button AcceptButton;
         [SerializeField] private Button DeferButton;
@@ -41,10 +45,13 @@ namespace ResortEmpire.UI
         [SerializeField] private RectTransform BoardPanel;
         [SerializeField] private Image BoardShade;
         [SerializeField] private Button BoardCloseButton;
+        [SerializeField] private TMP_Text BoardHeading;
         [SerializeField] private TMP_Text Resources;
         [SerializeField] private TMP_Text Satisfaction;
         [SerializeField] private RectTransform SatisfactionFill;
+        [SerializeField] private TMP_Text RatingThresholds;
         [SerializeField] private Button ServeAllButton;
+        [SerializeField] private TMP_Text ServeAllLabel;
         [SerializeField] private Button FinishButton;
         [SerializeField] private TMP_Text FinishLabel;
         [SerializeField] private TMP_Text FinishHint;
@@ -65,6 +72,7 @@ namespace ResortEmpire.UI
         private Vector2 _boardOffsetMin;
         private Vector2 _boardOffsetMax;
         private bool _vipExpanded;
+        private bool _preparing;
         private bool _confirmVipFinish;
         private bool _vipBoardAlongsideWave;
 
@@ -80,7 +88,7 @@ namespace ResortEmpire.UI
             _economy = economy;
             Hide();
 
-            if (vip == null || Rows == null || Rows.Length != vip.Requests.Length)
+            if (vip == null || Rows == null || Rows.Length == 0)
             {
                 if (vip != null)
                     Debug.LogError("Match the S7 request cards to the configured VIP requests.", this);
@@ -95,23 +103,35 @@ namespace ResortEmpire.UI
             _boardOffsetMax = BoardPanel.offsetMax;
 
             AccessButton.onClick.AddListener(() => SetVipExpanded(!_vipExpanded));
+            PreparationButton.onClick.AddListener(OpenPreparation);
             AcceptButton.onClick.AddListener(AcceptVip);
             DeferButton.onClick.AddListener(DeferPendingOffer);
             DeclineButton.onClick.AddListener(DeclineVip);
-            BoardCloseButton.onClick.AddListener(() => SetVipExpanded(false));
+            BoardCloseButton.onClick.AddListener(CloseBoard);
             ServeAllButton.onClick.AddListener(ServeAllVip);
             FinishButton.onClick.AddListener(FinishVip);
             for (int i = 0; i < Rows.Length; i++)
             {
                 VipRow row = Rows[i];
-                row.Request = vip.Requests[i];
-                row.Action.onClick.AddListener(() => UseVipRequest(row.Request));
-                row.Energy.onClick.AddListener(() => BoostVipRequest(row.Request));
+                row.Action.onClick.AddListener(() => UseRowAction(row));
+                row.Energy.onClick.AddListener(() =>
+                {
+                    if (row.Request != null)
+                        BoostVipRequest(row.Request);
+                });
             }
         }
 
 
         internal void Hide()
+        {
+            if (PreparationButton != null)
+                PreparationButton.gameObject.SetActive(false);
+            HideVisit();
+        }
+
+
+        private void HideVisit()
         {
             if (AccessButton != null)
                 AccessButton.gameObject.SetActive(false);
@@ -128,18 +148,36 @@ namespace ResortEmpire.UI
                 return;
 
             bool active = _vip.State == VipVisitState.Active;
+            bool canPrepare = _vip.HasCatalog && !active && !_wave.IsSequenceComplete
+                && _wave.State == WaveState.AwaitingWave && !_windows.IsWindowOpen;
+            if (!canPrepare)
+                _preparing = false;
+
+            PreparationButton.gameObject.SetActive(canPrepare && !_preparing);
+            if (_preparing)
+            {
+                AccessButton.gameObject.SetActive(false);
+                Offer.SetActive(false);
+                Board.SetActive(true);
+                FitVipBoard();
+                if (refreshDetails)
+                    RefreshPreparation();
+
+                return;
+            }
+
             if (!_vip.HasOffer && !active)
             {
                 _vipExpanded = false;
                 _confirmVipFinish = false;
-                Hide();
+                HideVisit();
                 return;
             }
 
             if (_wave.State == WaveState.WavePaused || _windows.IsWindowOpen
                 || (_wave.State == WaveState.WaveActive && _vip.HasOffer))
             {
-                Hide();
+                HideVisit();
                 return;
             }
 
@@ -165,19 +203,20 @@ namespace ResortEmpire.UI
 
         private void RefreshVipOffer()
         {
-            string details = $"Nízka náročnosť · {Mathf.CeilToInt(_vip.DurationSeconds)} s";
+            OfferHeading.text = _vip.GuestName;
+            string details = $"{_vip.Difficulty} · {Mathf.CeilToInt(_vip.DurationSeconds)} s";
             int materialRequests = 0;
             int missingRequired = 0;
             int missingBonus = 0;
             foreach (VipRequest request in _vip.Requests)
             {
                 bool buildingAvailable = IsVipBuildingAvailable(request.Service);
-                bool chefMissing = request.RequiresChef && !_vip.ChefAvailable;
-                string readiness = request.RequiresChef && buildingAvailable && !chefMissing
-                    ? "Budova aj šéfkuchár dostupní"
-                    : DescribeVipReadiness(!buildingAvailable, chefMissing);
-                string service = request.IsBonus ? $"Bonus · {ResortHud.DisplayName(request.Service)}" : ResortHud.DisplayName(request.Service);
-                details += $"\n{service}: {readiness}";
+                bool staffMissing = !_vip.HasStaff(request.StaffRole);
+                string readiness = request.StaffRole != VipStaffRole.None && buildingAvailable && !staffMissing
+                    ? $"Budova + {StaffName(request.StaffRole)}"
+                    : DescribeVipReadiness(!buildingAvailable, staffMissing, request.StaffRole);
+                string label = request.IsBonus ? $"Bonus · {request.Name}" : request.Name;
+                details += $"\n{label}: {readiness}";
 
                 if (!request.UsesMaterials)
                     continue;
@@ -196,7 +235,8 @@ namespace ResortEmpire.UI
                 ? $" · Chýba {missingRequired} pre povinné{(missingBonus > 0 ? $" a {missingBonus} pre bonus" : string.Empty)}"
                 : missingBonus > 0 ? $" · Chýba {missingBonus} pre bonus" : string.Empty;
             OfferDetails.text = details + $"\nMaterials: {Math.Min(_vip.Materials, materialRequests)}/{materialRequests}{missing}"
-                + $"\nOdmena: {_vip.MinimumCoins:N0} – {_vip.MaximumCoins:N0} Coins";
+                + $"\nOdmena: {_vip.MinimumCoins:N0} – {_vip.MaximumCoins:N0} Coins"
+                + (_vip.HasCatalog ? $" · +{_vip.ReputationReward} Reputation" : string.Empty);
         }
 
 
@@ -218,24 +258,34 @@ namespace ResortEmpire.UI
 
         private void RefreshVipBoard()
         {
+            BoardHeading.text = $"{_vip.GuestName} · VIP požiadavky";
+            RatingThresholds.gameObject.SetActive(true);
+            ServeAllLabel.text = "Obslúžiť všetko";
             VipResult preview = _vip.GetResultPreview();
             long energy = _economy.Energy.Balance;
             Resources.text = $"Zostáva {Mathf.CeilToInt(_vip.RemainingSeconds)} s   ·   Materials: {_vip.Materials}   ·   Energy: {energy}";
             string rating = preview.IsPerfectStay ? "Perfect Stay" : $"{preview.Stars}/5";
             decimal shownSatisfaction = decimal.Floor(preview.Satisfaction * 10m) / 10m;
             Satisfaction.text = $"Spokojnosť: {shownSatisfaction:0.#} %   ·   {rating}   ·   Odmena teraz: {preview.TotalCoins:N0} Coins";
-            Vector2 fillAnchor = SatisfactionFill.anchorMax;
-            fillAnchor.x = (float)preview.Satisfaction / 100f;
-            SatisfactionFill.anchorMax = fillAnchor;
+            SetProgress((float)preview.Satisfaction / 100f);
 
             bool anyReady = false;
-            foreach (VipRow row in Rows)
+            for (int i = 0; i < Rows.Length; i++)
             {
+                VipRow row = Rows[i];
+                row.Request = i < _vip.Requests.Length ? _vip.Requests[i] : null;
+                row.Heading.transform.parent.gameObject.SetActive(row.Request != null);
+                if (row.Request == null)
+                    continue;
+
+                row.Heading.text = row.Request.IsBonus ? $"Bonus · {row.Request.Name}" : row.Request.Name;
                 RefreshVipRow(row, energy);
                 anyReady |= row.Request.State == VipRequestState.Ready;
             }
 
             ServeAllButton.interactable = anyReady;
+            FinishButton.gameObject.SetActive(true);
+            FinishButton.interactable = true;
             FinishLabel.text = _confirmVipFinish ? "Potvrdiť ukončenie" : "Ukončiť návštevu";
             FinishHint.text = _confirmVipFinish ? "Nevybavené povinné požiadavky získajú 0 % kvality." : string.Empty;
         }
@@ -252,7 +302,7 @@ namespace ResortEmpire.UI
                 _ => $"Hotovo · {request.CompletedQuality} %"
             };
             if (request.State != VipRequestState.Completed && request.QualityCap < 100)
-                status += $"\nLimit {request.QualityCap} % · {DescribeVipReadiness(request.IsMissingBuilding, request.IsMissingChef)}";
+                status += $"\nLimit {request.QualityCap} % · {DescribeVipReadiness(request.IsMissingBuilding, request.IsMissingStaff, request.StaffRole)}";
             if (request.IsBonus)
                 status += $"\nBonus: +{_vip.BonusCoins:N0} Coins";
 
@@ -279,16 +329,90 @@ namespace ResortEmpire.UI
         }
 
 
-        private static string DescribeVipReadiness(bool missingBuilding, bool missingChef)
+        private static string DescribeVipReadiness(bool missingBuilding, bool missingStaff, VipStaffRole role)
         {
-            if (missingBuilding && missingChef)
-                return "Chýba budova aj šéfkuchár";
+            if (missingBuilding && missingStaff)
+                return $"Chýba budova aj {StaffName(role)}";
             if (missingBuilding)
                 return "Chýba budova";
-            if (missingChef)
-                return "Chýba šéfkuchár";
+            if (missingStaff)
+                return $"Chýba {StaffName(role)}";
 
             return "Pripravené";
+        }
+
+
+        private static string StaffName(VipStaffRole role) => role switch
+        {
+            VipStaffRole.Chef => "Šéfkuchár",
+            VipStaffRole.Butler => "Butler",
+            VipStaffRole.Captain => "Kapitán",
+            _ => string.Empty
+        };
+
+
+        private void SetProgress(float progress)
+        {
+            Vector2 anchor = SatisfactionFill.anchorMax;
+            anchor.x = Mathf.Clamp01(progress);
+            SatisfactionFill.anchorMax = anchor;
+        }
+
+
+        private void OpenPreparation()
+        {
+            _preparing = true;
+            SetVipExpanded(false);
+        }
+
+
+        private void CloseBoard()
+        {
+            _preparing = false;
+            SetVipExpanded(false);
+        }
+
+
+        private void RefreshPreparation()
+        {
+            BoardHeading.text = "Príprava VIP";
+            Resources.text = $"Materials: {_vip.Materials}   ·   Energy: {_economy.Energy.Balance}";
+            int? next = _vip.NextReputationThreshold(_economy.Reputation);
+            Satisfaction.text = next.HasValue
+                ? $"Reputation: {_economy.Reputation}/{next.Value} · Ďalší VIP hosť"
+                : $"Reputation: {_economy.Reputation} · Všetci VIP dostupní";
+            SetProgress(next.HasValue ? (float)_economy.Reputation / next.Value : 1f);
+            RatingThresholds.gameObject.SetActive(false);
+
+            for (int i = 0; i < Rows.Length; i++)
+            {
+                VipRow row = Rows[i];
+                row.Request = null;
+                row.StaffRole = (VipStaffRole)(i + 1);
+                int price = _vip.HirePrice(row.StaffRole);
+                row.Heading.transform.parent.gameObject.SetActive(price > 0);
+                row.Heading.text = StaffName(row.StaffRole);
+                bool hired = _vip.HasStaff(row.StaffRole);
+                row.Status.text = hired ? "Najato" : "K dispozícii na najatie";
+                row.Action.gameObject.SetActive(!hired);
+                row.Action.interactable = price > 0 && _economy.Wallet.CanAfford(price);
+                row.ActionLabel.text = $"Najať · {price} Coins";
+                row.Energy.gameObject.SetActive(false);
+            }
+
+            ServeAllLabel.text = $"Kúpiť Materials · {_vip.MaterialRefillCoins} Coins";
+            ServeAllButton.interactable = _economy.Wallet.CanAfford(_vip.MaterialRefillCoins);
+
+            VipFacility facility = _vipServices != null ? _vipServices.FindPurchase() : null;
+            FinishButton.gameObject.SetActive(facility != null);
+            FinishHint.text = facility != null
+                ? $"{facility.Type} · {facility.ReputationRequired} Reputation"
+                : "Tím a Materials zostávajú k dispozícii aj pre ďalších VIP.";
+            if (facility != null)
+            {
+                FinishButton.interactable = _economy.Reputation >= facility.ReputationRequired && _economy.Wallet.CanAfford(facility.Price);
+                FinishLabel.text = $"Odomknúť · {facility.Price} Coins";
+            }
         }
 
 
@@ -336,9 +460,24 @@ namespace ResortEmpire.UI
         }
 
 
+        private void UseRowAction(VipRow row)
+        {
+            if (_preparing)
+            {
+                _vip.TryHire(row.StaffRole, _economy.Wallet);
+                Refresh();
+            }
+            else if (row.Request != null)
+                UseVipRequest(row.Request);
+        }
+
+
         private void ServeAllVip()
         {
-            _vip.ServeAll();
+            if (_preparing)
+                _vip.TryBuyMaterial(_economy.Wallet);
+            else
+                _vip.ServeAll();
             _confirmVipFinish = false;
             Refresh();
         }
@@ -354,6 +493,13 @@ namespace ResortEmpire.UI
 
         private void FinishVip()
         {
+            if (_preparing)
+            {
+                _vipServices?.FindPurchase()?.TryPurchase(_economy.Reputation, _economy.Wallet);
+                Refresh();
+                return;
+            }
+
             if (_confirmVipFinish || _vip.AllRequiredCompleted)
                 _vip.TryFinish();
             else

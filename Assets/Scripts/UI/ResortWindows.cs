@@ -250,7 +250,7 @@ namespace ResortEmpire.UI
             };
             decimal percent = decimal.Floor(result.Satisfaction * 10m) / 10m;
             StringBuilder details = new();
-            details.AppendLine("Travel Blogger");
+            details.AppendLine(visit.GuestName);
             details.AppendLine($"Spokojnosť: {percent.ToString("0.#", CultureInfo.InvariantCulture)} %");
             details.AppendLine($"Hodnotenie: {rating}");
             details.AppendLine(review);
@@ -263,12 +263,21 @@ namespace ResortEmpire.UI
             }
 
             details.AppendLine().AppendLine("Odmeny");
+            VipAdditionalRewards extra = result.AdditionalRewards;
+            if (extra.ReputationGain > 0)
+                details.AppendLine($"Reputation: +{extra.ReputationGain}");
             details.AppendLine($"Coins za návštevu: +{result.Coins:N0}");
             if (result.BonusCoins > 0)
                 details.AppendLine($"Bonusová požiadavka: +{result.BonusCoins:N0} Coins");
             if (result.PerfectStayBonusCoins > 0)
                 details.AppendLine($"Perfect Stay: +{result.PerfectStayBonusCoins:N0} Coins");
-            details.Append($"Spolu: +{result.TotalCoins:N0} Coins");
+            details.AppendLine($"Spolu: +{result.TotalCoins:N0} Coins");
+            if (extra.EnergyGain > 0)
+                details.AppendLine($"Energy: +{extra.EnergyGain}");
+            if (extra.MaterialsGain > 0)
+                details.AppendLine($"Materials: +{extra.MaterialsGain}");
+            if (extra.ResortValueGain > 0)
+                details.AppendLine($"Resort Value: +{extra.ResortValueGain}");
             if (failed)
                 details.Append("\n\nOdmenu sa nepodarilo prevziať. Skúste znova.");
 
@@ -403,7 +412,7 @@ namespace ResortEmpire.UI
                 return;
 
             VipVisit visit = Waves.Vip;
-            if (visit.RewardClaimed || visit.TryClaimReward(Economy.Wallet))
+            if (visit.RewardClaimed || Economy.TryClaimVipReward(visit))
                 CloseWindow();
             else if (visit.Result is VipResult result)
                 ShowVipResult(visit, result, failed: true);

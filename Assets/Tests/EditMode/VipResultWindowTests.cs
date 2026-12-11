@@ -82,7 +82,7 @@ namespace ResortEmpire.Tests
 
 
         [UnityTest]
-        public IEnumerator SecondVisitAppearsInTheSameHudAndPaysItsOwnReward()
+        public IEnumerator FourGuestsUseTheSameHudWithPreparationAndIndependentRewards()
         {
             yield return new EnterPlayMode();
             yield return SceneManager.LoadSceneAsync("Game");
@@ -98,6 +98,9 @@ namespace ResortEmpire.Tests
             GameObject overlay = complete.gameObject;
             long initialCoins = economy.Wallet.Balance;
             long totalRewards = 0;
+            string[] guestNames = { "Travel Blogger", "Wedding Couple", "Investor", "Influencer" };
+            decimal[] satisfaction = { 0m, 100m, 80m, 100m };
+            long[] reputation = { 2L, 5L, 8L, 12L };
             Assert.That(waves.VipServices, Is.Not.Null);
             Assert.That(waves.VipServices.IsRegistered(ServiceType.Relax), Is.False);
             VipHudView hud = WindowField<VipHudView>(windows, "VipHud");
@@ -107,7 +110,7 @@ namespace ResortEmpire.Tests
             Assert.That(access.gameObject.activeSelf || offer.gameObject.activeSelf || board.gameObject.activeSelf
                 || complete.gameObject.activeSelf, Is.False);
 
-            for (int visitNumber = 0; visitNumber < 2; visitNumber++)
+            for (int visitNumber = 0; visitNumber < guestNames.Length; visitNumber++)
             {
                 if (visitNumber == 1)
                 {
@@ -122,26 +125,50 @@ namespace ResortEmpire.Tests
                     facilities.arraySize = 1;
                     facilities.GetArrayElementAtIndex(0).objectReferenceValue = facility;
                     registryData.ApplyModifiedPropertiesWithoutUndo();
+
+                    Button preparation = hud.transform.Find("VIP Preparation").GetComponent<Button>();
+                    preparation.onClick.Invoke();
+                    Transform shop = board.Find("Panel");
+                    foreach (string card in new[] { "Degustácia v reštaurácii", "Nápoje v Beach Bare", "Fotografie pri bazéne" })
+                        shop.Find(card + "/Request Action").GetComponent<Button>().onClick.Invoke();
+                    Assert.That(visit.HasStaff(VipStaffRole.Chef) && visit.HasStaff(VipStaffRole.Butler)
+                        && visit.HasStaff(VipStaffRole.Captain), Is.True);
+                    long stockBeforePurchase = visit.Materials;
+                    shop.Find("Serve All").GetComponent<Button>().onClick.Invoke();
+                    Assert.That(visit.Materials, Is.EqualTo(stockBeforePurchase + 1));
+                    shop.Find("Close").GetComponent<Button>().onClick.Invoke();
+                    initialCoins = economy.Wallet.Balance - totalRewards;
                 }
 
-                for (int i = 0; i < 3; i++)
-                    visit.RecordSuccessfulWave();
+                for (int i = 0; i < (visitNumber == 0 ? 3 : 1); i++)
+                    visit.RecordSuccessfulWave(economy.Reputation);
                 yield return null;
 
                 Assert.That(access.gameObject.activeInHierarchy, Is.True);
                 access.GetComponent<Button>().onClick.Invoke();
                 Assert.That(offer.gameObject.activeInHierarchy, Is.True);
+                Assert.That(offer.Find("Heading").GetComponent<TMP_Text>().text, Is.EqualTo(guestNames[visitNumber]));
+                ServiceDestination restaurant = null;
+                if (visitNumber == 2)
+                {
+                    restaurant = Array.Find(Object.FindObjectsByType<ServiceDestination>(FindObjectsSortMode.None),
+                        destination => destination.Service == ServiceType.Food);
+                    restaurant.SetUnlocked(false);
+                }
+
                 offer.Find("Primary").GetComponent<Button>().onClick.Invoke();
+                restaurant?.SetUnlocked(true);
                 Assert.That(board.gameObject.activeInHierarchy, Is.True);
                 Transform panel = board.Find("Panel");
                 Assert.That(visit.Requests[0].State, Is.EqualTo(VipRequestState.Ready));
-                Assert.That(visit.Materials, Is.EqualTo(1));
-                Assert.That(visit.Requests[2].IsMissingBuilding, Is.EqualTo(visitNumber == 0));
+                Assert.That(visit.Requests.Length, Is.EqualTo(visitNumber is 0 or 2 ? 3 : 2));
+                if (visitNumber is 0 or 3)
+                    Assert.That(visit.Requests[visitNumber == 0 ? 2 : 1].IsMissingBuilding, Is.EqualTo(visitNumber == 0));
 
-                if (visitNumber == 1)
+                if (visitNumber > 0)
                 {
                     panel.Find("Serve All").GetComponent<Button>().onClick.Invoke();
-                    visit.AdvanceTime(16f);
+                    visit.AdvanceTime(20f);
                 }
 
                 Button finish = panel.Find("Finish").GetComponent<Button>();
@@ -151,10 +178,18 @@ namespace ResortEmpire.Tests
 
                 yield return null;
                 AssertWindow(overlay, title, "Výsledok VIP návštevy", confirm);
-                long reward = visit.Result.Value.TotalCoins;
-                Assert.That(reward, Is.EqualTo(visitNumber == 0 ? 2000L : 3000L));
+                VipResult result = visit.Result.Value;
+                long reward = result.TotalCoins;
+                Assert.That(result.Satisfaction, Is.EqualTo(satisfaction[visitNumber]));
+                long energy = economy.Energy.Balance;
+                long materials = visit.Materials;
+                long resortValue = economy.ResortValue;
                 ClaimTwice(confirm, economy.Wallet, reward);
                 totalRewards += reward;
+                Assert.That(economy.Reputation, Is.EqualTo(reputation[visitNumber]));
+                Assert.That(economy.Energy.Balance, Is.EqualTo(energy + result.AdditionalRewards.EnergyGain));
+                Assert.That(visit.Materials, Is.EqualTo(materials + result.AdditionalRewards.MaterialsGain));
+                Assert.That(economy.ResortValue, Is.EqualTo(resortValue + result.AdditionalRewards.ResortValueGain));
             }
 
             Assert.That(economy.Wallet.Balance, Is.EqualTo(initialCoins + totalRewards));
@@ -187,6 +222,7 @@ namespace ResortEmpire.Tests
             VipResultView vipComplete = WindowField<VipResultView>(windows, "VipComplete");
             TMP_Text vipTitle = WindowField<TMP_Text>(vipComplete, "Title");
             long initialCoins = economy.Wallet.Balance;
+            long vipCoins = 0;
 
             for (int i = 0; i < 3; i++)
                 visit.RecordSuccessfulWave();
@@ -218,7 +254,8 @@ namespace ResortEmpire.Tests
                 double pausedAt = wave.ElapsedSeconds;
                 yield return null;
                 Assert.That(wave.ElapsedSeconds, Is.EqualTo(pausedAt));
-                ClaimTwice(vipComplete.Claim, economy.Wallet, visit.Result.Value.TotalCoins);
+                vipCoins = visit.Result.Value.TotalCoins;
+                ClaimTwice(vipComplete.Claim, economy.Wallet, vipCoins);
                 Assert.That(visit.RewardClaimed, Is.True);
                 Assert.That(wave.State, Is.EqualTo(WaveState.WaveActive));
                 Assert.That(wave.SpeedMultiplier, Is.EqualTo(5));
@@ -248,11 +285,18 @@ namespace ResortEmpire.Tests
 
                 yield return null;
                 AssertWindow(vipComplete.gameObject, vipTitle, "Výsledok VIP návštevy", vipComplete.Claim);
-                ClaimTwice(vipComplete.Claim, economy.Wallet, visit.Result.Value.TotalCoins);
+                vipCoins = visit.Result.Value.TotalCoins;
+                ClaimTwice(vipComplete.Claim, economy.Wallet, vipCoins);
+                Assert.That(visit.RewardClaimed, Is.True);
+            }
+            else
+            {
+                Assert.That(visit.State, Is.EqualTo(VipVisitState.Offered));
+                Assert.That(visit.GuestName, Is.EqualTo("Wedding Couple"));
+                Assert.That(visit.Result.HasValue, Is.False);
             }
 
-            Assert.That(visit.RewardClaimed, Is.True);
-            Assert.That(economy.Wallet.Balance, Is.EqualTo(initialCoins + waveCoins + visit.Result.Value.TotalCoins));
+            Assert.That(economy.Wallet.Balance, Is.EqualTo(initialCoins + waveCoins + vipCoins));
             Assert.That(overlay.activeSelf, Is.False);
             Assert.That(vipComplete.gameObject.activeSelf, Is.False);
         }

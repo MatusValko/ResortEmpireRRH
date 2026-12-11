@@ -1,0 +1,19 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 022c6249444b4169b73448d40480fff8, type: 3}
+  m_Name: VipCatalog
+  m_EditorClassIdentifier: ResortEmpire.Runtime::ResortEmpire.Vip.VipCatalog
+  Guests:
+  - {fileID: 11400000, guid: 5bc379c87e5141eea8812b5f650ce8f7, type: 2}
+  - {fileID: 11400000, guid: c7b0abc79c3f41e18424b0041115ea17, type: 2}
+  - {fileID: 11400000, guid: d0550c25ea40490eacf7a7c75bce759c, type: 2}
+  - {fileID: 11400000, guid: b755f3a823434a47a4e1942c14288f1e, type: 2}
