@@ -256,8 +256,8 @@ namespace ResortEmpire.UI
             if (!_enabled)
                 return;
 
-            if (_wave.State != WaveState.WavePaused)
-                _waveVisible = _wave.State == WaveState.WaveActive;
+            WaveState visibleState = _wave.State == WaveState.WavePaused ? _wave.StateBeforePause : _wave.State;
+            _waveVisible = visibleState == WaveState.WaveActive;
             if (_selected != null && !_windows.CanOpenPreviews)
                 CloseBuilding();
             if (_start != null)
@@ -654,7 +654,7 @@ namespace ResortEmpire.UI
         {
             if (_selected != null && _windows.CanOpenPreviews)
             {
-                _selected.Building.Building.TryUpgrade(_economy.Wallet);
+                _economy.TryUpgrade(_selected.Building.Building);
                 RefreshSheet();
             }
         }

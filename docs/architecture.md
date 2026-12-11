@@ -198,7 +198,10 @@ Podrobné pravidlá a dočasný tuning: [wave-rating-notes.md](wave-rating-notes
 - Uplynutie 90 sekúnd ukončuje iba príchody, nie samotnú vlnu.
 - Zdroj smie nastaviť `ArrivalsComplete` až po uplynutí času príchodov a vygenerovaní všetkých dostupných požiadaviek. Kontrolér tomuto signálu dôveruje; nemá druhý nezávislý časovač príchodov.
 - Pri `WavePaused` sa zastaví herný čas; ostatné systémy musia pozastaviť vlastnú simuláciu.
-- Stav sa zatiaľ uchováva iba v pamäti, bez trvalého ukladania.
+- `ProgressSaveBehaviour` obnoví uložený stav scény `Game` pred prvým krokom simulácie. Na Androide ukladá pri prechode na pozadie, pri ukončení, počas vlny každých 10 herných sekúnd a pri potvrdení nákupu alebo odmeny. Čas mimo hry sa nepripočítava.
+- `ProgressFile` strieda dve verziované kópie v `Application.persistentDataPath/Progress` a pri čítaní vyberie najnovšiu platnú. V Editore je samostatné ukladanie dostupné cez nastavenie `Save In Editor` pre štart od prvej vlny.
+- Pri chybe počas obnovy sa scéna načíta znova a skúsi predchádzajúcu kópiu. Dokončený výsledok VIP sa ukladá spolu s odmenami. VIP hostia používajú trvalé identifikátory z katalógu.
+- Unity Profiler zobrazuje tvorbu snímky, serializáciu a diskový zápis pod značkami `ProgressSave.Capture`, `ProgressSave.Serialize` a `ProgressSave.Write`.
 
 Prepojenie Requests, Buildings, Economy a výsledkov je zapojené v scéne `Game`.
 

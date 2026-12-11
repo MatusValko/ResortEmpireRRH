@@ -9,6 +9,70 @@ namespace ResortEmpire.Waves
     [DisallowMultipleComponent]
     public sealed class WaveResultsBehaviour : MonoBehaviour
     {
+        [Serializable]
+        internal sealed class Snapshot
+        {
+            public bool HasResult;
+            public int WaveNumber;
+            public long PlannedRequests;
+            public long CompletedRequests;
+            public double Satisfaction;
+            public WaveRating Rating;
+            public long CoinsReward;
+            public long EnergyReward;
+            public long ResortValueReward;
+            public bool RewardClaimed;
+            public WaveSatisfaction.Snapshot SatisfactionState;
+        }
+
+
+        internal Snapshot Capture()
+        {
+            Snapshot snapshot = new Snapshot { RewardClaimed = _rewardClaimed, SatisfactionState = _satisfaction.Capture() };
+            if (Result is WaveResult result)
+            {
+                snapshot.HasResult = true;
+                snapshot.WaveNumber = result.WaveNumber;
+                snapshot.PlannedRequests = result.PlannedRequests;
+                snapshot.CompletedRequests = result.CompletedRequests;
+                snapshot.Satisfaction = result.Satisfaction;
+                snapshot.Rating = result.Rating;
+                snapshot.CoinsReward = result.CoinsReward;
+                snapshot.EnergyReward = result.EnergyReward;
+                snapshot.ResortValueReward = result.ResortValueReward;
+            }
+            return snapshot;
+        }
+
+
+        internal void Restore(Snapshot snapshot)
+        {
+            if (snapshot == null || (snapshot.RewardClaimed && !snapshot.HasResult))
+                throw new ArgumentException("Invalid result snapshot.", nameof(snapshot));
+            if (snapshot.HasResult && (snapshot.WaveNumber < 1 || snapshot.WaveNumber > WaveCatalog.RequiredWaveCount
+                || snapshot.PlannedRequests < 0 || snapshot.CompletedRequests < 0 || snapshot.CompletedRequests > snapshot.PlannedRequests
+                || !double.IsFinite(snapshot.Satisfaction) || snapshot.Satisfaction < 0d || snapshot.Satisfaction > 100d
+                || !Enum.IsDefined(typeof(WaveRating), snapshot.Rating) || snapshot.CoinsReward < 0
+                || snapshot.EnergyReward < 0 || snapshot.ResortValueReward < 0))
+                throw new ArgumentException("Invalid result snapshot.", nameof(snapshot));
+
+            _satisfaction.Restore(snapshot.SatisfactionState);
+            Result = snapshot.HasResult
+                ? new WaveResult(snapshot.WaveNumber, snapshot.PlannedRequests, snapshot.CompletedRequests,
+                    snapshot.Satisfaction, snapshot.Rating, snapshot.CoinsReward, snapshot.EnergyReward, snapshot.ResortValueReward)
+                : null;
+            _rewardClaimed = snapshot.RewardClaimed;
+        }
+
+
+        internal void PublishRestoredResult()
+        {
+            if (!_rewardClaimed && _wave.State == WaveState.WaveComplete
+                && Result is WaveResult result && result.WaveNumber == _wave.CurrentWaveNumber)
+                ResultReady?.Invoke(result);
+        }
+
+
         [SerializeField] private WaveRatingCatalog Catalog;
 
         [SerializeField] private WaveControllerBehaviour Waves;
@@ -87,10 +151,18 @@ namespace ResortEmpire.Waves
             {
                 if (!_rewardClaimed)
                 {
-                    if (!Economy.TryClaimWaveReward(Result.Value))
+                    var economyBefore = Economy.Capture();
+                    if (!Economy.TryClaimWaveReward(Result.Value, notify: false))
                         return false;
 
                     _rewardClaimed = true;
+                    if (!Waves.SaveProgress())
+                    {
+                        _rewardClaimed = false;
+                        Economy.RestoreBalances(economyBefore);
+                        return false;
+                    }
+                    Economy.RefreshAfterLoad();
                 }
 
                 WaveResult result = Result.Value;
@@ -100,6 +172,7 @@ namespace ResortEmpire.Waves
                 if (result.CompletedRequests > 0 && result.Rating >= WaveRating.ThreeStars)
                     Waves.Vip?.RecordSuccessfulWave(Economy.Reputation);
 
+                Waves.SaveProgress();
                 return true;
             }
             finally

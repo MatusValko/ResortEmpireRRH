@@ -9,6 +9,11 @@ namespace ResortEmpire.Vip
     [CreateAssetMenu(fileName = "VipDefinition", menuName = "Resort Empire/VIP Guest")]
     public sealed class VipDefinition : ScriptableObject
     {
+        [SerializeField, Tooltip("Unique permanent ID used by player saves. Keep it when renaming the asset.")]
+        private string Id;
+
+        [SerializeField, HideInInspector] private string LegacySaveName;
+
         [SerializeField] private string GuestName;
 
         [SerializeField] private string Difficulty;
@@ -29,6 +34,8 @@ namespace ResortEmpire.Vip
         [SerializeField] private VipRequestDefinition[] Requests = Array.Empty<VipRequestDefinition>();
 
 
+        internal string SaveId => Id;
+        internal string PreviousSaveName => string.IsNullOrEmpty(LegacySaveName) ? name : LegacySaveName;
         internal string DisplayName => string.IsNullOrWhiteSpace(GuestName) ? name : GuestName;
         internal string DifficultyLabel => Difficulty;
         internal int ReputationRequired => Mathf.Max(0, MinimumReputation);
@@ -39,6 +46,13 @@ namespace ResortEmpire.Vip
         internal VipAdditionalRewards Rewards => AdditionalRewards;
         internal bool HasRequiredRequest => Requests != null && Requests.Length <= 3
             && Array.Exists(Requests, request => request != null && request.IsAlwaysRequired);
+
+
+        private void OnValidate()
+        {
+            if (string.IsNullOrWhiteSpace(Id))
+                Id = Guid.NewGuid().ToString("N");
+        }
 
 
         internal VipRequest[] CreateRequests(VipServiceRegistry registry)
@@ -97,6 +111,15 @@ namespace ResortEmpire.Vip
         [SerializeField, Min(0)] private int Energy;
         [SerializeField, Min(0)] private int Materials;
         [SerializeField, Min(0)] private int ResortValue;
+
+
+        internal VipAdditionalRewards(int reputation, int energy, int materials, int resortValue)
+        {
+            Reputation = reputation;
+            Energy = energy;
+            Materials = materials;
+            ResortValue = resortValue;
+        }
 
 
         public int ReputationGain => Mathf.Max(0, Reputation);

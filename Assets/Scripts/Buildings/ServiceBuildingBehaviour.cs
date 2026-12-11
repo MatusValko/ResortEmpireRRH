@@ -49,6 +49,14 @@ namespace ResortEmpire.Buildings
         internal BuildingGuestSeats GuestSeats => _guestSeats;
 
 
+        internal void RefreshAfterLoad()
+        {
+            _destination.SetUnlocked(Building.IsUnlocked, notify: false);
+            _guestSeats?.ApplyLevel(Building.CurrentLevel);
+            OnWaveStateChanged(_waveContext?.State ?? WaveState.AwaitingWave);
+        }
+
+
         internal bool TryGetModelBounds(out Bounds bounds)
         {
             Transform model = FindModel();

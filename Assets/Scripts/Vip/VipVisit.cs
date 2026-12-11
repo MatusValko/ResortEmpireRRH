@@ -17,6 +17,23 @@ namespace ResortEmpire.Vip
 
     public sealed class VipVisit
     {
+        [Serializable]
+        internal sealed class Snapshot
+        {
+            public string GuestId;
+            public int NextGuest;
+            public int SuccessfulWaves;
+            public long Materials;
+            public VipStaffRole[] Staff;
+            public VipVisitState State;
+            public float RemainingSeconds;
+            public bool RewardClaimed;
+            public VipRequest.Snapshot[] Requests;
+            public bool HasResult;
+            public VipResult.Snapshot Result;
+        }
+
+
         private VipRequest[] _requests;
 
         private readonly VipRequestTuning _requestTuning;
@@ -69,6 +86,105 @@ namespace ResortEmpire.Vip
         public bool HasOffer => State is VipVisitState.Offered or VipVisitState.Deferred;
         public VipResult? Result { get; private set; }
         public bool RewardClaimed { get; private set; }
+
+        internal Func<bool> Persist { get; set; }
+
+
+        internal Snapshot Capture()
+        {
+            VipStaffRole[] staff = new VipStaffRole[_staff.Count];
+            _staff.CopyTo(staff);
+            return new Snapshot
+            {
+                GuestId = _guest != null ? _guest.SaveId : null,
+                NextGuest = _nextGuestIndex,
+                SuccessfulWaves = _successfulWaves,
+                Materials = Materials,
+                Staff = staff,
+                State = State,
+                RemainingSeconds = RemainingSeconds,
+                RewardClaimed = RewardClaimed,
+                Requests = Array.ConvertAll(_requests, request => request.Capture()),
+                HasResult = Result.HasValue,
+                Result = Result?.Capture()
+            };
+        }
+
+
+        internal bool CanRestore(Snapshot snapshot, bool legacy = false)
+        {
+            if (snapshot == null || snapshot.Materials < 0 || snapshot.SuccessfulWaves < 0 || snapshot.NextGuest < 0
+                || !Enum.IsDefined(typeof(VipVisitState), snapshot.State) || !float.IsFinite(snapshot.RemainingSeconds)
+                || snapshot.RemainingSeconds < 0 || snapshot.Staff == null || snapshot.Requests == null)
+                return false;
+
+            if (snapshot.State == VipVisitState.Completed)
+            {
+                if (snapshot.HasResult ? !VipResult.TryRestore(snapshot.Result, out _) : !legacy)
+                    return false;
+            }
+            else if (snapshot.HasResult || snapshot.RewardClaimed)
+            {
+                return false;
+            }
+
+            VipDefinition guest = _catalog?.FindGuest(snapshot.GuestId, legacy);
+            if (guest == null && !string.IsNullOrEmpty(snapshot.GuestId))
+                return false;
+
+            VipRequest[] requests = guest != null ? guest.CreateRequests(_registry)
+                : _catalog != null ? Array.Empty<VipRequest>() : _requests;
+            if (requests.Length != snapshot.Requests.Length)
+                return false;
+
+            for (int i = 0; i < requests.Length; i++)
+            {
+                if (!requests[i].CanRestore(snapshot.Requests[i]))
+                    return false;
+            }
+
+            return snapshot.State == VipVisitState.Unavailable || Array.Exists(requests, request => !request.IsBonus);
+        }
+
+
+        internal void Restore(Snapshot snapshot, bool legacy = false)
+        {
+            _nextGuestIndex = snapshot.NextGuest;
+            _successfulWaves = snapshot.SuccessfulWaves;
+            Materials = snapshot.Materials;
+            _staff.Clear();
+            _staff.UnionWith(snapshot.Staff);
+            if (_catalog != null)
+            {
+                VipDefinition guest = _catalog.FindGuest(snapshot.GuestId, legacy);
+                if (guest != _guest)
+                    _requests = guest != null ? guest.CreateRequests(_registry) : Array.Empty<VipRequest>();
+
+                _guest = guest;
+                DurationSeconds = _guest != null ? _guest.DurationSeconds : 0f;
+                _baseCoins = _guest != null ? _guest.Coins : 0;
+                BonusCoins = _guest != null && Array.Exists(_requests, request => request.IsBonus) ? _guest.OptionalCoins : 0;
+                _perfectStayBonusCoins = _guest != null ? _guest.PerfectCoins : 0;
+                UpdateRewardRange();
+            }
+
+            for (int i = 0; i < _requests.Length; i++)
+                _requests[i].Restore(snapshot.Requests[i]);
+
+            State = snapshot.State;
+            RemainingSeconds = snapshot.RemainingSeconds;
+            RewardClaimed = snapshot.RewardClaimed;
+            Result = null;
+            if (State == VipVisitState.Completed)
+            {
+                if (snapshot.HasResult && VipResult.TryRestore(snapshot.Result, out VipResult result))
+                    Result = result;
+                else if (legacy && !snapshot.HasResult)
+                    Result = GetResultPreview();
+                else
+                    throw new ArgumentException("Invalid completed VIP result.", nameof(snapshot));
+            }
+        }
 
 
         public VipVisit(int successfulWavesRequired, float durationSeconds, int baseCoins, int startingMaterials = 1,
@@ -188,10 +304,10 @@ namespace ResortEmpire.Vip
         {
             int price = HirePrice(role);
             if (_paused || _walletTransactionInProgress || State == VipVisitState.Active || HasStaff(role)
-                || price <= 0 || !TrySpend(coins, price))
+                || price <= 0)
                 return false;
 
-            return _staff.Add(role);
+            return TryPurchase(coins, price, () => _staff.Add(role));
         }
 
 
@@ -246,11 +362,10 @@ namespace ResortEmpire.Vip
 
         internal bool TryBuyMaterial(CoinWallet coins)
         {
-            if (_paused || _walletTransactionInProgress || Materials == long.MaxValue || !TrySpend(coins, MaterialRefillCoins))
+            if (_paused || _walletTransactionInProgress || Materials == long.MaxValue)
                 return false;
 
-            AddMaterials(1);
-            return true;
+            return TryPurchase(coins, MaterialRefillCoins, () => AddMaterials(1));
         }
 
 
@@ -300,16 +415,16 @@ namespace ResortEmpire.Vip
 
         internal bool TryBoost(VipRequest request, CoinWallet energy)
         {
-            if (!CanActOn(request) || (!request.CanBoostQuality && !request.CanSpeedUp)
-                || !TrySpend(energy, EnergyCost))
+            if (!CanActOn(request) || (!request.CanBoostQuality && !request.CanSpeedUp))
                 return false;
 
-            if (request.State == VipRequestState.Ready)
-                request.BoostQuality(_requestTuning.QualityIncrease);
-            else
-                request.SpeedUp(_requestTuning.SpeedMultiplier);
-
-            return true;
+            return TryPurchase(energy, EnergyCost, () =>
+            {
+                if (request.State == VipRequestState.Ready)
+                    request.BoostQuality(_requestTuning.QualityIncrease);
+                else
+                    request.SpeedUp(_requestTuning.SpeedMultiplier);
+            });
         }
 
 
@@ -319,12 +434,29 @@ namespace ResortEmpire.Vip
         }
 
 
-        private bool TrySpend(CoinWallet wallet, int amount)
+        private bool TryPurchase(CoinWallet wallet, int amount, Action apply)
         {
+            if (wallet == null || amount <= 0 || !wallet.CanAfford(amount))
+                return false;
+
             _walletTransactionInProgress = true;
             try
             {
-                return wallet != null && wallet.TrySpend(amount);
+                Snapshot previous = Persist != null ? Capture() : null;
+                long balance = wallet.Balance;
+                if (!wallet.TrySpend(amount, notify: false))
+                    return false;
+
+                apply();
+                if (Persist?.Invoke() == false)
+                {
+                    Restore(previous);
+                    wallet.RestoreBalance(balance);
+                    return false;
+                }
+
+                wallet.PublishBalance();
+                return true;
             }
             finally
             {

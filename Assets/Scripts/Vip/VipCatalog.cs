@@ -13,6 +13,27 @@ namespace ResortEmpire.Vip
         internal int GuestCount => Guests?.Length ?? 0;
 
 
+        internal VipDefinition FindGuest(string id, bool legacy)
+        {
+            if (string.IsNullOrEmpty(id) || Guests == null)
+                return null;
+
+            VipDefinition match = null;
+            foreach (VipDefinition guest in Guests)
+            {
+                if (guest == null || (legacy ? guest.PreviousSaveName : guest.SaveId) != id)
+                    continue;
+
+                if (match != null)
+                    return null;
+
+                match = guest;
+            }
+
+            return match;
+        }
+
+
         internal VipDefinition SelectGuest(long reputation, ref int nextIndex)
         {
             for (int offset = 0; offset < GuestCount; offset++)

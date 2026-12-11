@@ -56,6 +56,12 @@ namespace ResortEmpire.Buildings
         internal Transform Furniture => FurnitureRoot;
 
 
+        internal int IndexOf(Seat seat) => seat != null ? Array.IndexOf(Seats, seat) : -1;
+
+
+        internal Seat FindSeat(int index) => index >= 0 && index < Seats.Length ? Seats[index] : null;
+
+
         internal void ApplyLevel(int level)
         {
             if (_visibleLevel == level)

@@ -6,6 +6,40 @@ namespace ResortEmpire.Buildings
 {
     public sealed class ServiceSlot
     {
+        [Serializable]
+        internal sealed class Snapshot
+        {
+            public bool IsFree;
+            public bool IsReserved;
+            public QueuedRequest.Snapshot Request;
+            public float Progress;
+            public float CarriedProgress;
+        }
+
+
+        internal Snapshot Capture() => new Snapshot
+        {
+            IsFree = IsFree, IsReserved = IsReserved, Request = IsFree ? null : _request.Capture(),
+            Progress = Progress, CarriedProgress = CarriedProgress
+        };
+
+
+        internal void Restore(Snapshot snapshot)
+        {
+            if (snapshot == null || !float.IsFinite(snapshot.Progress) || snapshot.Progress < 0f
+                || !float.IsFinite(snapshot.CarriedProgress) || snapshot.CarriedProgress < 0f
+                || (snapshot.IsFree && (snapshot.IsReserved || snapshot.Progress != 0f))
+                || (!snapshot.IsFree && snapshot.Request == null) || (snapshot.IsReserved && snapshot.Progress != 0f))
+                throw new ArgumentException("Invalid service slot snapshot.", nameof(snapshot));
+
+            _request = snapshot.IsFree ? default : QueuedRequest.Restore(snapshot.Request);
+            IsFree = snapshot.IsFree;
+            IsReserved = snapshot.IsReserved;
+            Progress = snapshot.Progress;
+            CarriedProgress = snapshot.CarriedProgress;
+        }
+
+
         private QueuedRequest _request;
 
 

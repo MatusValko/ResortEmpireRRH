@@ -52,13 +52,29 @@ namespace ResortEmpire.Economy
 
         public bool TrySpend(long amount)
         {
+            return TrySpend(amount, notify: true);
+        }
+
+
+        internal bool TrySpend(long amount, bool notify)
+        {
             if (amount <= 0 || amount > Balance)
                 return false;
 
             Balance -= amount;
-            BalanceChanged?.Invoke(Balance);
+            if (notify)
+                PublishBalance();
 
             return true;
+        }
+
+
+        internal void RestoreBalance(long balance)
+        {
+            if (balance < 0)
+                throw new ArgumentOutOfRangeException(nameof(balance));
+
+            Balance = balance;
         }
     }
 }

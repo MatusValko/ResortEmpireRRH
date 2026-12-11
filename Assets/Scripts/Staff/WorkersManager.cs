@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using ResortEmpire.Appearance;
 using ResortEmpire.Buildings;
 using ResortEmpire.Services;
 using UnityEngine;
@@ -7,6 +8,17 @@ using UnityEngine.InputSystem;
 
 public class WorkersManagers : MonoBehaviour
 {
+    [System.Serializable]
+    internal sealed class WorkerSnapshot
+    {
+        public Vector3 Position;
+        public Quaternion Rotation;
+        public int AssignedService = -1;
+        public int TargetService = -1;
+        public AppearanceData Appearance;
+    }
+
+
     public enum ManagerMode { worker, free }
 
     public Worker chosenWorker;
@@ -227,6 +239,84 @@ public class WorkersManagers : MonoBehaviour
         worker.assignedBuilding = building;
         worker.transform.SetPositionAndRotation(worker.GetStandingPosition(building), building.workerPoint.rotation);
         building.Building?.SetWorkerAssigned(true);
+    }
+
+
+    internal WorkerSnapshot[] Capture()
+    {
+        List<WorkerSnapshot> snapshot = new();
+        foreach (GameObject workerObject in workers)
+        {
+            if (workerObject == null || !workerObject.TryGetComponent(out Worker worker))
+                continue;
+
+            snapshot.Add(new WorkerSnapshot
+            {
+                Position = worker.transform.position,
+                Rotation = worker.transform.rotation,
+                AssignedService = ServiceId(worker.assignedBuilding),
+                TargetService = ServiceId(worker.targetBuilding),
+                Appearance = worker.GetComponent<NpcAppearance>()?.Capture()
+            });
+        }
+
+        return snapshot.ToArray();
+    }
+
+
+    internal bool CanRestore(WorkerSnapshot[] snapshot, IReadOnlyDictionary<ServiceType, ServiceBuildingBehaviour> byService)
+    {
+        if (snapshot == null || workers == null || snapshot.Length < workers.Length
+            || snapshot.Length > workers.Length + byService.Count
+            || (snapshot.Length > workers.Length && WorkerPrefab == null))
+            return false;
+
+        HashSet<int> occupied = new();
+        foreach (WorkerSnapshot worker in snapshot)
+        {
+            if (worker == null || !float.IsFinite(worker.Position.sqrMagnitude)
+                || !float.IsFinite(Quaternion.Dot(worker.Rotation, worker.Rotation))
+                || (worker.AssignedService >= 0 && worker.TargetService >= 0))
+                return false;
+
+            int service = Mathf.Max(worker.AssignedService, worker.TargetService);
+            if (service >= 0 && (!byService.ContainsKey((ServiceType)service) || !occupied.Add(service)))
+                return false;
+        }
+
+        return true;
+    }
+
+
+    internal void Restore(WorkerSnapshot[] snapshot, IReadOnlyDictionary<ServiceType, ServiceBuildingBehaviour> byService)
+    {
+        foreach (ServiceBuildingBehaviour building in byService.Values)
+            building.ResetWorkerAssignment();
+
+        int existing = workers.Length;
+        System.Array.Resize(ref workers, snapshot.Length);
+        for (int i = 0; i < snapshot.Length; i++)
+        {
+            WorkerSnapshot state = snapshot[i];
+            Worker worker = i < existing ? workers[i].GetComponent<Worker>()
+                : Instantiate(WorkerPrefab, state.Position, state.Rotation, transform.root);
+            workers[i] = worker.gameObject;
+            worker.GetComponent<NpcAppearance>()?.Apply(state.Appearance);
+            worker.assignedBuilding = null;
+            worker.targetBuilding = null;
+            if (state.AssignedService >= 0)
+                PlaceWorker(byService[(ServiceType)state.AssignedService], worker);
+
+            worker.transform.SetPositionAndRotation(state.Position, state.Rotation);
+            if (state.TargetService >= 0)
+                worker.MoveToBuilding(byService[(ServiceType)state.TargetService]);
+        }
+    }
+
+
+    private static int ServiceId(ServiceBuildingBehaviour building)
+    {
+        return building?.Destination != null ? (int)building.Destination.Service : -1;
     }
 
     public void AssignWorker(ServiceBuildingBehaviour building, Worker worker)

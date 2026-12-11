@@ -9,6 +9,161 @@ namespace ResortEmpire.Requests
 {
     public sealed class RequestQueues
     {
+        [Serializable]
+        internal sealed class BuildingQueueSnapshot
+        {
+            public ServiceType Service;
+            public BuildingQueue.Snapshot Queue;
+        }
+
+
+        [Serializable]
+        internal sealed class Snapshot
+        {
+            public int WaveNumber;
+            public QueuedRequest.Snapshot[] Waiting;
+            public long[] ReceivedIds;
+            public long[] IncomingIds;
+            public RequestServiceRecord.Snapshot[] Serviced;
+            public BuildingQueueSnapshot[] BuildingQueues;
+        }
+
+
+        internal Snapshot Capture(Func<CustomerWalk, int> customerId)
+        {
+            if (_dispatching.Count != 0)
+                throw new InvalidOperationException("Cannot capture requests while dispatching.");
+
+            var waiting = new List<QueuedRequest.Snapshot>();
+            foreach (var queue in _waiting.Values)
+                foreach (QueuedRequest request in queue)
+                    waiting.Add(request.Capture());
+            var serviced = new List<RequestServiceRecord.Snapshot>();
+            foreach (RequestServiceRecord record in _serviced.Values)
+                serviced.Add(record.Capture());
+            var buildings = new List<BuildingQueueSnapshot>();
+            foreach (var pair in _buildingQueues)
+                buildings.Add(new BuildingQueueSnapshot { Service = pair.Key.Service, Queue = pair.Value.Capture(customerId) });
+
+            var received = new long[_receivedIds.Count];
+            _receivedIds.CopyTo(received);
+            var incoming = new long[_incoming.Count];
+            _incoming.CopyTo(incoming);
+            return new Snapshot
+            {
+                WaveNumber = WaveNumber, Waiting = waiting.ToArray(), ReceivedIds = received, IncomingIds = incoming,
+                Serviced = serviced.ToArray(), BuildingQueues = buildings.ToArray()
+            };
+        }
+
+
+        internal bool CanRestoreBuildingQueues(Snapshot snapshot, CustomerArrivalBehaviour.GuestSnapshot[] guests)
+        {
+            if (snapshot?.BuildingQueues == null || snapshot.BuildingQueues.Length != _buildingQueues.Count)
+                return false;
+
+            var services = new HashSet<ServiceType>();
+            var guestsInLane = new HashSet<int>();
+            foreach (var pair in _buildingQueues)
+            {
+                ServiceType service = pair.Key.Service;
+                BuildingQueueSnapshot saved = Array.Find(snapshot.BuildingQueues, item => item != null && item.Service == service);
+                if (!services.Add(service) || saved == null || !pair.Value.CanRestore(saved.Queue, guests.Length, snapshot.WaveNumber))
+                    return false;
+
+                foreach (BuildingQueue.EntrySnapshot entry in saved.Queue.Line)
+                {
+                    if (!AddLaneGuest(entry.CustomerId, entry.Request.Id, service))
+                        return false;
+                }
+                foreach (BuildingQueue.EntrySnapshot entry in saved.Queue.Reserved)
+                {
+                    if (!AddLaneGuest(entry.CustomerId, entry.Queued.Request.Id, service))
+                        return false;
+                }
+            }
+
+            for (int i = 0; i < guests.Length; i++)
+            {
+                if (guests[i].Walk.Phase == CustomerWalk.JourneyPhase.Lane && !guestsInLane.Contains(i + 1))
+                    return false;
+            }
+
+            return true;
+
+            bool AddLaneGuest(int id, long request, ServiceType service)
+            {
+                var guest = guests[id - 1];
+                return guest.Service == (int)service && guest.Walk.RequestId == request && guestsInLane.Add(id);
+            }
+        }
+
+
+        internal void Restore(Snapshot snapshot, Func<int, CustomerWalk> customerById)
+        {
+            if (snapshot == null || snapshot.WaveNumber < 0 || snapshot.Waiting == null || snapshot.ReceivedIds == null
+                || snapshot.IncomingIds == null || snapshot.Serviced == null || snapshot.BuildingQueues == null
+                || snapshot.BuildingQueues.Length != _buildingQueues.Count)
+                throw new ArgumentException("Invalid request queues snapshot.", nameof(snapshot));
+
+            var received = new HashSet<long>(snapshot.ReceivedIds);
+            var incoming = new HashSet<long>(snapshot.IncomingIds);
+            if (received.Count != snapshot.ReceivedIds.Length || incoming.Count != snapshot.IncomingIds.Length
+                || received.Contains(0) || !incoming.IsSubsetOf(received))
+                throw new ArgumentException("Invalid request identities.", nameof(snapshot));
+
+            var waiting = new List<QueuedRequest>();
+            var serviced = new Dictionary<long, RequestServiceRecord>();
+            foreach (QueuedRequest.Snapshot item in snapshot.Waiting)
+            {
+                QueuedRequest request = QueuedRequest.Restore(item);
+                if (request.Request.WaveNumber != snapshot.WaveNumber || !received.Contains(request.Request.Id))
+                    throw new ArgumentException("Invalid waiting request.", nameof(snapshot));
+                waiting.Add(request);
+            }
+            foreach (RequestServiceRecord.Snapshot item in snapshot.Serviced)
+            {
+                RequestServiceRecord record = RequestServiceRecord.Restore(item);
+                if (record.Queued.Request.WaveNumber != snapshot.WaveNumber || !received.Contains(record.Queued.Request.Id)
+                    || !serviced.TryAdd(record.Queued.Request.Id, record))
+                    throw new ArgumentException("Invalid serviced request.", nameof(snapshot));
+            }
+
+            var queues = new Dictionary<ServiceType, BuildingQueue>();
+            foreach (var pair in _buildingQueues)
+                queues.Add(pair.Key.Service, pair.Value);
+            var seen = new HashSet<ServiceType>();
+            foreach (BuildingQueueSnapshot item in snapshot.BuildingQueues)
+            {
+                if (item == null || !seen.Add(item.Service) || !queues.TryGetValue(item.Service, out BuildingQueue queue))
+                    throw new ArgumentException("Invalid building queue.", nameof(snapshot));
+                queue.Restore(item.Queue, customerById, validateOnly: true);
+            }
+            foreach (BuildingQueueSnapshot item in snapshot.BuildingQueues)
+                queues[item.Service].Restore(item.Queue, customerById);
+
+            foreach (var queue in _waiting.Values)
+                queue.Clear();
+            foreach (QueuedRequest request in waiting)
+                GetQueue(request.Request.Service).Enqueue(request);
+            _receivedIds.Clear();
+            _receivedIds.UnionWith(received);
+            _incoming.Clear();
+            _incoming.UnionWith(incoming);
+            _serviced.Clear();
+            TotalInService = 0;
+            TotalCompleted = 0;
+            foreach (var pair in serviced)
+            {
+                _serviced.Add(pair.Key, pair.Value);
+                if (pair.Value.IsCompleted) TotalCompleted++;
+                else TotalInService++;
+            }
+            _logicalWaiting = waiting.Count;
+            WaveNumber = snapshot.WaveNumber;
+        }
+
+
         private readonly IWaveContext _wave;
 
         private readonly Func<ServiceType, QueuedRequest, bool> _tryDeliver;

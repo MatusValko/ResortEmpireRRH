@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 using ResortEmpire.Buildings;
@@ -9,6 +10,128 @@ namespace ResortEmpire.Requests
 {
     internal sealed class BuildingQueue
     {
+        [Serializable]
+        internal sealed class EntrySnapshot
+        {
+            public RequestArrival.Snapshot Request;
+            public QueuedRequest.Snapshot Queued;
+            public int CustomerId;
+            public double ReservedAt;
+        }
+
+
+        [Serializable]
+        internal sealed class Snapshot
+        {
+            public EntrySnapshot[] Line;
+            public EntrySnapshot[] Overflow;
+            public EntrySnapshot[] Reserved;
+            public int[] Leaving;
+            public int UsingEntrance;
+        }
+
+
+        internal Snapshot Capture(Func<CustomerWalk, int> customerId)
+        {
+            if (customerId == null)
+                throw new ArgumentNullException(nameof(customerId));
+
+            var line = new List<EntrySnapshot>();
+            foreach (var entry in _line)
+                line.Add(new EntrySnapshot { Request = entry.Request.Capture(), CustomerId = customerId(entry.Customer) });
+            var overflow = new List<EntrySnapshot>();
+            foreach (var entry in _overflow)
+                overflow.Add(new EntrySnapshot { Request = entry.Request.Capture(), CustomerId = customerId(entry.Customer) });
+            var reserved = new List<EntrySnapshot>();
+            foreach (var entry in _reserved)
+                reserved.Add(new EntrySnapshot { Queued = entry.Request.Capture(), CustomerId = customerId(entry.Customer), ReservedAt = entry.ReservedAt });
+            var leaving = new List<int>();
+            foreach (CustomerWalk customer in _leaving)
+                leaving.Add(customerId(customer));
+
+            return new Snapshot
+            {
+                Line = line.ToArray(), Overflow = overflow.ToArray(), Reserved = reserved.ToArray(),
+                Leaving = leaving.ToArray(), UsingEntrance = _usingEntrance == null ? 0 : customerId(_usingEntrance)
+            };
+        }
+
+
+        internal void Restore(Snapshot snapshot, Func<int, CustomerWalk> customerById, bool validateOnly = false)
+        {
+            if (customerById == null || !HasValidEntries(snapshot))
+                throw new ArgumentException("Invalid building queue snapshot.", nameof(snapshot));
+
+            var line = new List<(RequestArrival Request, CustomerWalk Customer)>();
+            var overflow = new Queue<(RequestArrival Request, CustomerWalk Customer)>();
+            var reserved = new Queue<(QueuedRequest Request, CustomerWalk Customer, double ReservedAt)>();
+            var leaving = new Queue<CustomerWalk>();
+            foreach (EntrySnapshot entry in snapshot.Line)
+                line.Add((RequestArrival.Restore(entry.Request), ResolveCustomer(entry.CustomerId, customerById)));
+            foreach (EntrySnapshot entry in snapshot.Overflow)
+                overflow.Enqueue((RequestArrival.Restore(entry.Request), ResolveCustomer(entry.CustomerId, customerById)));
+            foreach (EntrySnapshot entry in snapshot.Reserved)
+            {
+                if (!double.IsFinite(entry.ReservedAt) || entry.ReservedAt < 0d)
+                    throw new ArgumentException("Invalid reservation time.", nameof(snapshot));
+                reserved.Enqueue((QueuedRequest.Restore(entry.Queued), ResolveCustomer(entry.CustomerId, customerById), entry.ReservedAt));
+            }
+            foreach (int id in snapshot.Leaving)
+                leaving.Enqueue(ResolveCustomer(id, customerById));
+            CustomerWalk entrance = snapshot.UsingEntrance == 0 ? null : ResolveCustomer(snapshot.UsingEntrance, customerById);
+            if (validateOnly)
+                return;
+
+            Clear();
+            _line.AddRange(line);
+            foreach (var entry in overflow)
+                _overflow.Enqueue(entry);
+            foreach (var entry in reserved)
+                _reserved.Enqueue(entry);
+            foreach (CustomerWalk customer in leaving)
+                _leaving.Enqueue(customer);
+            _usingEntrance = entrance;
+            for (int i = 0; i < _line.Count; i++)
+                _line[i].Customer.MoveToQueueSlot(_slots[i]);
+            foreach (var entry in _reserved)
+                entry.Customer.GoToServicePoint(_servicePoint);
+        }
+
+
+        internal bool CanRestore(Snapshot snapshot, int guestCount, int waveNumber)
+        {
+            if (!HasValidEntries(snapshot))
+                return false;
+
+            bool IsGuest(int id) => id > 0 && id <= guestCount;
+            bool IsRequest(RequestArrival.Snapshot request) => request.Id > 0 && request.WaveNumber == waveNumber
+                && request.Service == Destination.Service;
+            bool IsWaiting(EntrySnapshot entry) => IsGuest(entry.CustomerId) && IsRequest(entry.Request);
+
+            return Array.TrueForAll(snapshot.Line, IsWaiting) && Array.TrueForAll(snapshot.Overflow, IsWaiting)
+                && Array.TrueForAll(snapshot.Reserved, entry => IsGuest(entry.CustomerId) && IsRequest(entry.Queued.Request))
+                && Array.TrueForAll(snapshot.Leaving, IsGuest)
+                && (snapshot.UsingEntrance == 0 || IsGuest(snapshot.UsingEntrance));
+        }
+
+
+        private bool HasValidEntries(Snapshot snapshot)
+        {
+            return snapshot?.Line != null && snapshot.Line.Length <= _slots.Length && snapshot.Overflow != null
+                && snapshot.Reserved != null && snapshot.Leaving != null
+                && Array.TrueForAll(snapshot.Line, entry => entry?.Request != null)
+                && Array.TrueForAll(snapshot.Overflow, entry => entry?.Request != null)
+                && Array.TrueForAll(snapshot.Reserved, entry => entry?.Queued?.Request != null);
+        }
+
+
+        private static CustomerWalk ResolveCustomer(int id, Func<int, CustomerWalk> customerById)
+        {
+            CustomerWalk customer = id > 0 ? customerById(id) : null;
+            return customer != null ? customer : throw new ArgumentException("Unknown customer in building queue snapshot.");
+        }
+
+
         private readonly Transform[] _slots;
 
         private readonly Transform _servicePoint;

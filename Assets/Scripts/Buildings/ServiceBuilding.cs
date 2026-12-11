@@ -10,6 +10,66 @@ namespace ResortEmpire.Buildings
 {
     public sealed class ServiceBuilding
     {
+        [Serializable]
+        internal sealed class Snapshot
+        {
+            public int Level;
+            public bool WorkerAssigned;
+            public float EnergyMultiplier;
+            public bool Unlocked;
+            public bool Paused;
+            public ServiceSlot.Snapshot[] Slots;
+        }
+
+
+        internal Snapshot Capture()
+        {
+            ServiceSlot.Snapshot[] slots = new ServiceSlot.Snapshot[_slots.Length];
+            for (int i = 0; i < slots.Length; i++)
+                slots[i] = _slots[i].Capture();
+
+            return new Snapshot
+            {
+                Level = _level, WorkerAssigned = _workerAssigned, EnergyMultiplier = _energyMultiplier,
+                Unlocked = _unlocked, Paused = _paused, Slots = slots
+            };
+        }
+
+
+        internal void Restore(Snapshot snapshot)
+        {
+            if (snapshot == null || snapshot.Level < 1 || snapshot.Level > _definition.MaxLevel
+                || !float.IsFinite(snapshot.EnergyMultiplier) || snapshot.EnergyMultiplier < 1f
+                || snapshot.Slots == null || snapshot.Slots.Length != _slots.Length)
+                throw new ArgumentException("Invalid building snapshot.", nameof(snapshot));
+
+            int seatCount = _definition.GetSeatsForLevel(snapshot.Level);
+            ServiceSlot[] restored = new ServiceSlot[_slots.Length];
+            int reserved = 0;
+            int inService = 0;
+            for (int i = 0; i < restored.Length; i++)
+            {
+                restored[i] = new ServiceSlot();
+                restored[i].Restore(snapshot.Slots[i]);
+                if (!restored[i].IsFree && (i >= seatCount || restored[i].Request.Request.Service != ServedService))
+                    throw new ArgumentException("Invalid building slot.", nameof(snapshot));
+                if (restored[i].IsReserved)
+                    reserved++;
+                else if (!restored[i].IsFree)
+                    inService++;
+            }
+
+            _level = snapshot.Level;
+            _workerAssigned = snapshot.WorkerAssigned;
+            _energyMultiplier = snapshot.EnergyMultiplier;
+            _unlocked = snapshot.Unlocked;
+            _paused = snapshot.Paused;
+            Array.Copy(restored, _slots, restored.Length);
+            ReservedCount = reserved;
+            InServiceCount = inService;
+        }
+
+
         private readonly BuildingDefinition _definition;
 
         private readonly ServiceSlot[] _slots;
@@ -234,6 +294,12 @@ namespace ResortEmpire.Buildings
         // 1 is the normal rate; higher values are an energy boost. Use 1 to remove the boost.
         public void SetEnergyMultiplier(float multiplier)
         {
+            SetEnergyMultiplier(multiplier, notify: true);
+        }
+
+
+        internal void SetEnergyMultiplier(float multiplier, bool notify)
+        {
             if (float.IsNaN(multiplier) || float.IsInfinity(multiplier) || multiplier < 1f)
                 throw new ArgumentOutOfRangeException(nameof(multiplier), multiplier, "Multiplier must be finite and not lower than 1 (the normal working rate).");
 
@@ -241,7 +307,13 @@ namespace ResortEmpire.Buildings
                 return;
 
             _energyMultiplier = multiplier;
+            if (notify)
+                StateChanged?.Invoke(this);
+        }
 
+
+        internal void PublishStateChanged()
+        {
             StateChanged?.Invoke(this);
         }
 
@@ -264,15 +336,39 @@ namespace ResortEmpire.Buildings
 
         public bool TryUpgrade(CoinWallet wallet)
         {
+            return TryUpgrade(wallet, null);
+        }
+
+
+        internal bool TryUpgrade(CoinWallet wallet, Func<bool> persist)
+        {
             if (!CanAffordUpgrade(wallet))
                 return false;
 
             int cost = NextUpgradeCost;
-            if (cost > 0 && !wallet.TrySpend(cost))
+            long previousBalance = wallet.Balance;
+            if (cost > 0 && !wallet.TrySpend(cost, notify: false))
                 return false;
 
             _level++;
+            bool committed = false;
+            try
+            {
+                committed = persist == null || persist();
+            }
+            finally
+            {
+                if (!committed)
+                {
+                    _level--;
+                    wallet.RestoreBalance(previousBalance);
+                }
+            }
+            if (!committed)
+                return false;
 
+            if (cost > 0)
+                wallet.PublishBalance();
             Upgraded?.Invoke(this);
             StateChanged?.Invoke(this);
 
