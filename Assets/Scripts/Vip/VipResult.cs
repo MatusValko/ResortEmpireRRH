@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace ResortEmpire.Vip
 {
@@ -11,6 +12,22 @@ namespace ResortEmpire.Vip
 
     public readonly struct VipResult
     {
+        [Serializable]
+        internal sealed class Snapshot
+        {
+            public string Satisfaction;
+            public int Stars;
+            public VipReview Review;
+            public long Coins;
+            public int BonusCoins;
+            public int PerfectStayBonusCoins;
+            public int Reputation;
+            public int Energy;
+            public int Materials;
+            public int ResortValue;
+        }
+
+
         public decimal Satisfaction { get; }
         public int Stars { get; }
         public bool IsPerfectStay => Satisfaction == 100m;
@@ -20,6 +37,50 @@ namespace ResortEmpire.Vip
         public int PerfectStayBonusCoins { get; }
         public VipAdditionalRewards AdditionalRewards { get; }
         public long TotalCoins => Coins + BonusCoins + PerfectStayBonusCoins;
+
+
+        internal Snapshot Capture() => new()
+        {
+            Satisfaction = Satisfaction.ToString(CultureInfo.InvariantCulture),
+            Stars = Stars,
+            Review = Review,
+            Coins = Coins,
+            BonusCoins = BonusCoins,
+            PerfectStayBonusCoins = PerfectStayBonusCoins,
+            Reputation = AdditionalRewards.ReputationGain,
+            Energy = AdditionalRewards.EnergyGain,
+            Materials = AdditionalRewards.MaterialsGain,
+            ResortValue = AdditionalRewards.ResortValueGain
+        };
+
+
+        internal static bool TryRestore(Snapshot snapshot, out VipResult result)
+        {
+            result = default;
+            if (snapshot == null || !decimal.TryParse(snapshot.Satisfaction, NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture, out decimal satisfaction)
+                || satisfaction is < 0m or > 100m || snapshot.Stars is < 1 or > 5
+                || !Enum.IsDefined(typeof(VipReview), snapshot.Review)
+                || snapshot.Coins < 0 || snapshot.BonusCoins < 0 || snapshot.PerfectStayBonusCoins < 0
+                || snapshot.Coins > long.MaxValue - snapshot.BonusCoins - snapshot.PerfectStayBonusCoins
+                || snapshot.Reputation < 0 || snapshot.Energy < 0 || snapshot.Materials < 0 || snapshot.ResortValue < 0)
+                return false;
+
+            result = new VipResult(snapshot, satisfaction);
+            return true;
+        }
+
+
+        private VipResult(Snapshot snapshot, decimal satisfaction)
+        {
+            Satisfaction = satisfaction;
+            Stars = snapshot.Stars;
+            Review = snapshot.Review;
+            Coins = snapshot.Coins;
+            BonusCoins = snapshot.BonusCoins;
+            PerfectStayBonusCoins = snapshot.PerfectStayBonusCoins;
+            AdditionalRewards = new VipAdditionalRewards(snapshot.Reputation, snapshot.Energy, snapshot.Materials, snapshot.ResortValue);
+        }
 
 
         private VipResult(decimal satisfaction, int baseCoins, int bonusCoins, int perfectStayBonusCoins,

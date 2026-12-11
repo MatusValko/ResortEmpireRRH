@@ -52,11 +52,17 @@ namespace ResortEmpire.Services
 
         public void SetUnlocked(bool unlocked)
         {
+            SetUnlocked(unlocked, notify: true);
+        }
+
+
+        internal void SetUnlocked(bool unlocked, bool notify)
+        {
             if (Unlocked == unlocked)
                 return;
 
             Unlocked = unlocked;
-            if (Unlocked)
+            if (Unlocked && notify)
                 NotifyCapacityAvailable();
         }
 

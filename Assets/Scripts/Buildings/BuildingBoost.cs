@@ -1,6 +1,7 @@
 using System;
 
 using ResortEmpire.Economy;
+using UnityEngine;
 
 namespace ResortEmpire.Buildings
 {
@@ -16,6 +17,28 @@ namespace ResortEmpire.Buildings
     // Energy boost of one building: speeds up its service for a while, once per wave
     public sealed class BuildingBoost
     {
+        [Serializable]
+        internal sealed class Snapshot
+        {
+            public float RemainingSeconds;
+            public bool WasUsedThisWave;
+        }
+
+
+        internal Snapshot Capture() => new Snapshot { RemainingSeconds = RemainingSeconds, WasUsedThisWave = WasUsedThisWave };
+
+
+        internal void Restore(Snapshot snapshot)
+        {
+            if (snapshot == null || !float.IsFinite(snapshot.RemainingSeconds) || snapshot.RemainingSeconds < 0f
+                || snapshot.RemainingSeconds > _durationSeconds || (snapshot.RemainingSeconds > 0f && !snapshot.WasUsedThisWave))
+                throw new ArgumentException("Invalid boost snapshot.", nameof(snapshot));
+
+            RemainingSeconds = snapshot.RemainingSeconds;
+            WasUsedThisWave = snapshot.WasUsedThisWave;
+        }
+
+
         private readonly ServiceBuilding _building;
 
         private readonly float _durationSeconds;
@@ -65,16 +88,45 @@ namespace ResortEmpire.Buildings
 
         public bool TryStart(CoinWallet energy)
         {
+            return TryStart(energy, null);
+        }
+
+
+        internal bool TryStart(CoinWallet energy, Func<bool> persist)
+        {
             if (IsRunning || WasUsedThisWave || !_building.IsUnlocked || energy == null || !energy.CanAfford(Cost))
                 return false;
 
-            if (Cost > 0 && !energy.TrySpend(Cost))
+            long previousBalance = energy.Balance;
+            float previousMultiplier = _building.EnergyMultiplier;
+            if (Cost > 0 && !energy.TrySpend(Cost, notify: false))
                 return false;
 
             WasUsedThisWave = true;
             RemainingSeconds = _durationSeconds;
-            _building.SetEnergyMultiplier(_speedMultiplier);
+            _building.SetEnergyMultiplier(_speedMultiplier, notify: false);
+            bool committed = false;
+            try
+            {
+                committed = persist == null || persist();
+            }
+            finally
+            {
+                if (!committed)
+                {
+                    WasUsedThisWave = false;
+                    RemainingSeconds = 0f;
+                    _building.SetEnergyMultiplier(previousMultiplier, notify: false);
+                    energy.RestoreBalance(previousBalance);
+                }
+            }
+            if (!committed)
+                return false;
 
+            if (Cost > 0)
+                energy.PublishBalance();
+            if (!Mathf.Approximately(previousMultiplier, _speedMultiplier))
+                _building.PublishStateChanged();
             return true;
         }
 

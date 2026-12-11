@@ -4,6 +4,22 @@ namespace ResortEmpire.Waves
 {
     public sealed class WaveController : IWaveContext
     {
+        [Serializable]
+        internal sealed class Snapshot
+        {
+            public int WaveNumber;
+            public WaveState State;
+            public WaveState StateBeforePause;
+            public double ElapsedSeconds;
+            public int SpeedMultiplier;
+            public bool IsSequenceComplete;
+            public bool ArrivalsComplete;
+            public bool RequiresDeparture;
+            public bool DepartureComplete;
+            public long UnfinishedRequests;
+        }
+
+
         private readonly WaveCatalog _catalog;
 
         private WaveState _stateBeforePause;
@@ -28,6 +44,8 @@ namespace ResortEmpire.Waves
         public WaveDefinition CurrentWave { get; private set; }
 
         public WaveState State { get; private set; }
+
+        internal WaveState StateBeforePause => _stateBeforePause;
 
         public double ElapsedSeconds { get; private set; }
         public int SpeedMultiplier { get; private set; } = 1;
@@ -74,6 +92,51 @@ namespace ResortEmpire.Waves
             CurrentWave = catalog.GetWave(startFromWave);
             CurrentWaveNumber = startFromWave;
             State = WaveState.AwaitingWave;
+        }
+
+
+        internal Snapshot Capture()
+        {
+            return new Snapshot
+            {
+                WaveNumber = CurrentWaveNumber,
+                State = State,
+                StateBeforePause = _stateBeforePause,
+                ElapsedSeconds = ElapsedSeconds,
+                SpeedMultiplier = SpeedMultiplier,
+                IsSequenceComplete = IsSequenceComplete,
+                ArrivalsComplete = _arrivalsComplete,
+                RequiresDeparture = _requiresDeparture,
+                DepartureComplete = _departureComplete,
+                UnfinishedRequests = _unfinishedRequests
+            };
+        }
+
+
+        internal void Restore(Snapshot snapshot)
+        {
+            if (snapshot == null || snapshot.WaveNumber < 1 || snapshot.WaveNumber > WaveCatalog.RequiredWaveCount
+                || !Enum.IsDefined(typeof(WaveState), snapshot.State)
+                || !Enum.IsDefined(typeof(WaveState), snapshot.StateBeforePause)
+                || (snapshot.State == WaveState.WavePaused && snapshot.StateBeforePause == WaveState.WavePaused)
+                || !double.IsFinite(snapshot.ElapsedSeconds) || snapshot.ElapsedSeconds < 0d
+                || snapshot.SpeedMultiplier is not (1 or 2 or 5) || snapshot.UnfinishedRequests < 0)
+                throw new ArgumentException("Invalid wave snapshot.", nameof(snapshot));
+
+            CurrentWave = _catalog.GetWave(snapshot.WaveNumber);
+            CurrentWaveNumber = snapshot.WaveNumber;
+            State = snapshot.State;
+            _stateBeforePause = snapshot.StateBeforePause;
+            ElapsedSeconds = snapshot.ElapsedSeconds;
+            SpeedMultiplier = snapshot.SpeedMultiplier;
+            IsSequenceComplete = snapshot.IsSequenceComplete;
+            _arrivalsComplete = snapshot.ArrivalsComplete;
+            _requiresDeparture = snapshot.RequiresDeparture;
+            _departureComplete = snapshot.DepartureComplete;
+            _unfinishedRequests = snapshot.UnfinishedRequests;
+            _frameDeltaSeconds = 0f;
+            _activeFrameDeltaSeconds = 0f;
+            _frameSpeedMultiplier = SpeedMultiplier;
         }
 
 

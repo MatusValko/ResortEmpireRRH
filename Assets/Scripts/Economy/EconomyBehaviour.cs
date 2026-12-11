@@ -1,3 +1,6 @@
+using System;
+
+using ResortEmpire.Buildings;
 using ResortEmpire.Requests;
 using ResortEmpire.Vip;
 using ResortEmpire.Waves;
@@ -8,6 +11,20 @@ namespace ResortEmpire.Economy
     [DisallowMultipleComponent]
     public sealed class EconomyBehaviour : MonoBehaviour
     {
+        [Serializable]
+        internal sealed class Snapshot
+        {
+            public long Coins;
+            public long Energy;
+            public long ResortValue;
+            public long Reputation;
+            public int ClaimedWave;
+
+            internal bool IsValid => Coins >= 0 && Energy >= 0 && ResortValue >= 0 && Reputation >= 0
+                && ClaimedWave >= 0 && ClaimedWave <= WaveCatalog.RequiredWaveCount;
+        }
+
+
         [SerializeField] private EconomyCatalog Catalog;
 
         [SerializeField] private WaveControllerBehaviour Waves;
@@ -37,6 +54,47 @@ namespace ResortEmpire.Economy
 
         public bool CanClaimWaveReward => !_isClaiming && _wave != null && _wave.CanConfirmResult
             && _claimedWaveNumber != _wave.CurrentWaveNumber;
+
+
+        internal Snapshot Capture() => new()
+        {
+            Coins = Wallet.Balance,
+            Energy = Energy.Balance,
+            ResortValue = ResortValue,
+            Reputation = Reputation,
+            ClaimedWave = _claimedWaveNumber
+        };
+
+
+        internal void Restore(Snapshot snapshot)
+        {
+            RestoreBalances(snapshot);
+            RefreshAfterLoad();
+        }
+
+
+        internal void RestoreBalances(Snapshot snapshot)
+        {
+            Wallet.RestoreBalance(snapshot.Coins);
+            Energy.RestoreBalance(snapshot.Energy);
+            ResortValue = snapshot.ResortValue;
+            Reputation = snapshot.Reputation;
+            _claimedWaveNumber = snapshot.ClaimedWave;
+            SynchronizeEarnings();
+        }
+
+
+        internal void RefreshAfterLoad()
+        {
+            Wallet.PublishBalance();
+            Energy.PublishBalance();
+        }
+
+
+        internal bool TryUpgrade(ServiceBuilding building)
+        {
+            return building != null && building.TryUpgrade(Wallet, Waves.SaveProgress);
+        }
 
 
         private void Awake()
@@ -119,6 +177,12 @@ namespace ResortEmpire.Economy
         // Claims the frozen rewards once; check all balances before changing any of them.
         public bool TryClaimWaveReward(WaveResult result)
         {
+            return TryClaimWaveReward(result, notify: true);
+        }
+
+
+        internal bool TryClaimWaveReward(WaveResult result, bool notify)
+        {
             SynchronizeEarnings();
             if (!CanClaimWaveReward || result.WaveNumber != _wave.CurrentWaveNumber
                 || result.CompletedRequests != Earnings.CompletedRequests
@@ -135,9 +199,9 @@ namespace ResortEmpire.Economy
                 Earnings.Reset();
                 ResortValue += result.ResortValueReward;
                 if (result.EnergyReward > 0)
-                    Energy.TryAdd(result.EnergyReward);
+                    Energy.TryAdd(result.EnergyReward, notify);
                 if (result.CoinsReward > 0)
-                    Wallet.TryAdd(result.CoinsReward);
+                    Wallet.TryAdd(result.CoinsReward, notify);
 
                 return true;
             }
@@ -168,6 +232,8 @@ namespace ResortEmpire.Economy
             _isClaiming = true;
             try
             {
+                Snapshot previous = Capture();
+                VipVisit.Snapshot previousVisit = visit.Capture();
                 Reputation += extra.ReputationGain;
                 ResortValue += extra.ResortValueGain;
                 visit.AddMaterials(extra.MaterialsGain);
@@ -176,6 +242,14 @@ namespace ResortEmpire.Economy
                     Wallet.TryAdd(result.TotalCoins, notify: false);
                 if (extra.EnergyGain > 0)
                     Energy.TryAdd(extra.EnergyGain, notify: false);
+
+                if (!Waves.SaveProgress())
+                {
+                    RestoreBalances(previous);
+                    visit.Restore(previousVisit);
+                    return false;
+                }
+
                 if (result.TotalCoins > 0)
                     Wallet.PublishBalance();
                 if (extra.EnergyGain > 0)

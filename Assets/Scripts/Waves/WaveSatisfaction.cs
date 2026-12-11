@@ -7,6 +7,37 @@ namespace ResortEmpire.Waves
 {
     public sealed class WaveSatisfaction
     {
+        [Serializable]
+        internal sealed class Snapshot
+        {
+            public double WeightedDissatisfaction;
+            public double TotalWeight;
+            public bool HasDelayedRequests;
+            public int CompletedRequests;
+        }
+
+
+        internal Snapshot Capture() => new Snapshot
+        {
+            WeightedDissatisfaction = _weightedDissatisfaction, TotalWeight = _totalWeight,
+            HasDelayedRequests = _hasDelayedRequests, CompletedRequests = CompletedRequests
+        };
+
+
+        internal void Restore(Snapshot snapshot)
+        {
+            if (snapshot == null || !double.IsFinite(snapshot.WeightedDissatisfaction) || snapshot.WeightedDissatisfaction < 0d
+                || !double.IsFinite(snapshot.TotalWeight) || snapshot.TotalWeight < 0d || snapshot.CompletedRequests < 0
+                || (snapshot.CompletedRequests == 0) != (snapshot.TotalWeight == 0d))
+                throw new ArgumentException("Invalid satisfaction snapshot.", nameof(snapshot));
+
+            _weightedDissatisfaction = snapshot.WeightedDissatisfaction;
+            _totalWeight = snapshot.TotalWeight;
+            _hasDelayedRequests = snapshot.HasDelayedRequests;
+            CompletedRequests = snapshot.CompletedRequests;
+        }
+
+
         private readonly WaveRatingCatalog _catalog;
 
         private double _weightedDissatisfaction;

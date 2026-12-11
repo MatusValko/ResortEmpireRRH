@@ -12,6 +12,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 12510856f3004c76ac7dac1f6c63766c, type: 3}
   m_Name: TravelBlogger
   m_EditorClassIdentifier: ResortEmpire.Runtime::ResortEmpire.Vip.VipDefinition
+  Id: travel_blogger
+  LegacySaveName: TravelBlogger
   GuestName: "Travel Blogger"
   Difficulty: "Nízka náročnosť"
   MinimumReputation: 0

@@ -12,6 +12,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 12510856f3004c76ac7dac1f6c63766c, type: 3}
   m_Name: WeddingCouple
   m_EditorClassIdentifier: ResortEmpire.Runtime::ResortEmpire.Vip.VipDefinition
+  Id: wedding_couple
+  LegacySaveName: WeddingCouple
   GuestName: "Wedding Couple"
   Difficulty: "Stredná náročnosť"
   MinimumReputation: 2

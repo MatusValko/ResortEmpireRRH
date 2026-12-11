@@ -6,6 +6,16 @@ namespace ResortEmpire.Waves
 {
     internal sealed class ShoreWaitingArea
     {
+        [System.Serializable]
+        internal sealed class SpotSnapshot
+        {
+            public Vector3 Position;
+            public Vector3 Access;
+            public Vector3 SideOffset;
+            public bool InUse;
+        }
+
+
         internal sealed class Spot
         {
             internal readonly Vector3 Position;
@@ -97,6 +107,26 @@ namespace ResortEmpire.Waves
             }
 
             return null;
+        }
+
+
+        internal int IndexOf(Spot spot) => _spots.IndexOf(spot);
+
+
+        internal Spot FindSpot(int index) => index >= 0 && index < _spots.Count ? _spots[index] : null;
+
+
+        internal SpotSnapshot[] Capture() => _spots.ConvertAll(spot => new SpotSnapshot
+        {
+            Position = spot.Position, Access = spot.Access, SideOffset = spot.SideOffset, InUse = spot.InUse
+        }).ToArray();
+
+
+        internal void Restore(SpotSnapshot[] snapshot)
+        {
+            _spots.Clear();
+            foreach (SpotSnapshot spot in snapshot)
+                _spots.Add(new Spot(spot.Position, spot.Access, spot.SideOffset) { InUse = spot.InUse });
         }
 
 

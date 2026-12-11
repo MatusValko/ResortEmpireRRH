@@ -14,6 +14,21 @@ namespace ResortEmpire.Vip
 
     internal sealed class VipRequest
     {
+        [Serializable]
+        internal sealed class Snapshot
+        {
+            public string Name;
+            public ServiceType Service;
+            public VipRequestState State;
+            public int Quality;
+            public float RemainingSeconds;
+            public bool MissingBuilding;
+            public bool MissingStaff;
+            public bool SpeedBoostUsed;
+            public bool QualityBoostUsed;
+        }
+
+
         private readonly float _durationSeconds;
 
         private bool _speedBoostUsed;
@@ -34,6 +49,40 @@ namespace ResortEmpire.Vip
         public VipRequestState State { get; private set; } = VipRequestState.Ready;
         public bool CanBoostQuality => State == VipRequestState.Ready && QualityCap < 99 && !_qualityBoostUsed;
         public bool CanSpeedUp => State == VipRequestState.InProgress && !_speedBoostUsed;
+
+
+        internal Snapshot Capture() => new()
+        {
+            Name = Name,
+            Service = Service,
+            State = State,
+            Quality = QualityCap,
+            RemainingSeconds = RemainingSeconds,
+            MissingBuilding = IsMissingBuilding,
+            MissingStaff = IsMissingStaff,
+            SpeedBoostUsed = _speedBoostUsed,
+            QualityBoostUsed = _qualityBoostUsed
+        };
+
+
+        internal bool CanRestore(Snapshot snapshot)
+        {
+            return snapshot != null && snapshot.Name == Name && snapshot.Service == Service
+                && Enum.IsDefined(typeof(VipRequestState), snapshot.State) && snapshot.Quality is >= 0 and <= 100
+                && float.IsFinite(snapshot.RemainingSeconds) && snapshot.RemainingSeconds >= 0f;
+        }
+
+
+        internal void Restore(Snapshot snapshot)
+        {
+            State = snapshot.State;
+            QualityCap = snapshot.Quality;
+            RemainingSeconds = snapshot.RemainingSeconds;
+            IsMissingBuilding = snapshot.MissingBuilding;
+            IsMissingStaff = snapshot.MissingStaff;
+            _speedBoostUsed = snapshot.SpeedBoostUsed;
+            _qualityBoostUsed = snapshot.QualityBoostUsed;
+        }
 
 
         public VipRequest(string name, ServiceType service, float durationSeconds, bool usesMaterials = false,

@@ -132,5 +132,12 @@ namespace ResortEmpire.Buildings
                 _visuals = null;
             }
         }
+
+
+        internal void RefreshAfterLoad()
+        {
+            if (_wave != null)
+                Refresh();
+        }
     }
 }

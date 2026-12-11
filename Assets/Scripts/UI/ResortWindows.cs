@@ -386,7 +386,7 @@ namespace ResortEmpire.UI
 
                 case WindowMode.Upgrade when !_upgradeTarget.IsMaxLevel:
                     // Upgrades happen only between waves
-                    if (_wave.State == WaveState.AwaitingWave && _upgradeTarget.TryUpgrade(Economy.Wallet))
+                    if (_wave.State == WaveState.AwaitingWave && Economy.TryUpgrade(_upgradeTarget))
                     {
                         CloseWindow();
 

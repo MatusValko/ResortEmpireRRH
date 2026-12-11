@@ -15,6 +15,9 @@ namespace ResortEmpire.Waves
         [Header("Play Mode Testing")]
         [Tooltip("First wave offered when starting Play Mode. Earlier waves are skipped.")]
         [SerializeField, Range(1, WaveCatalog.RequiredWaveCount)] private int StartFromWave = 1;
+
+        [SerializeField, Tooltip("Enable local progress across Play Mode sessions. This uses a separate Editor save.")]
+        private bool SaveInEditor;
 #endif
 
 
@@ -23,6 +26,8 @@ namespace ResortEmpire.Waves
         private bool _applicationPaused;
 
         private bool _pausedByVipResult;
+
+        private ProgressSaveBehaviour _progress;
 
 
         public WaveController Controller { get; private set; }
@@ -62,6 +67,13 @@ namespace ResortEmpire.Waves
                 VipServices = GetComponent<VipServiceRegistry>();
                 Vip = VipSettings.CreateVisit(VipServices);
             }
+
+#if UNITY_EDITOR
+            if ((!SaveInEditor || StartFromWave != 1) && !ProgressSaveBehaviour.HasPendingRecovery(gameObject.scene.path))
+                return;
+#endif
+            if (gameObject.scene.path == "Assets/Scenes/Game.unity")
+                _progress = gameObject.AddComponent<ProgressSaveBehaviour>();
         }
 
 
@@ -70,8 +82,25 @@ namespace ResortEmpire.Waves
             if (Controller == null)
                 return;
 
+            _progress?.InitializeIfNeeded();
+            if (!isActiveAndEnabled)
+                return;
+
             Controller.AdvanceTime(Time.deltaTime);
             Vip?.AdvanceTime(Controller.SimulationDeltaSeconds);
+        }
+
+
+        internal bool SaveProgress() => _progress == null || _progress.Save();
+
+
+        internal WaveController.Snapshot CaptureProgress()
+        {
+            WaveController.Snapshot snapshot = Controller.Capture();
+            if ((_pausedByApplication || _pausedByVipResult) && snapshot.State == WaveState.WavePaused)
+                snapshot.State = snapshot.StateBeforePause;
+
+            return snapshot;
         }
 
 
@@ -109,12 +138,20 @@ namespace ResortEmpire.Waves
             {
                 if (!_pausedByApplication)
                     _pausedByApplication = Controller.TryPause();
+
+                _progress?.Save();
             }
             else if (_pausedByApplication)
             {
                 _pausedByApplication = false;
                 Controller.TryResume();
             }
+        }
+
+
+        private void OnApplicationQuit()
+        {
+            _progress?.Save();
         }
     }
 }

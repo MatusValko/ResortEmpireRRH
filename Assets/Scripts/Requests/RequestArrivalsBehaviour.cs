@@ -23,6 +23,13 @@ namespace ResortEmpire.Requests
         private bool _suddenRushChecked;
 
 
+        internal bool SuddenRushChecked
+        {
+            get => _suddenRushChecked;
+            set => _suddenRushChecked = value;
+        }
+
+
         public RequestArrivals Arrivals { get; private set; }
 
         public RequestQueues Queues { get; private set; }
