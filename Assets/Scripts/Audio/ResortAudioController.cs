@@ -4,6 +4,7 @@ using ResortEmpire.Buildings;
 using ResortEmpire.Services;
 using ResortEmpire.Waves;
 using UnityEngine;
+using UnityEngine.Audio;
 using UnityEngine.UI;
 
 namespace ResortEmpire.Audio
@@ -17,6 +18,10 @@ namespace ResortEmpire.Audio
         [Header("Wave Clips")]
         [SerializeField] private AudioClip BoatHornClip;
         [SerializeField] private AudioClip WaveEndClip;
+
+        [Header("Mixer")]
+        [SerializeField] private AudioMixerGroup sfxMixerGroup;
+        [SerializeField] private AudioMixerGroup UIMixerGroup;
 
         [Header("Building Rattle Clips")]
         [SerializeField] private AudioClip ReceptionRattleClip;
@@ -44,13 +49,16 @@ namespace ResortEmpire.Audio
         private WaveController _wave;
         private AudioSource _oneShotSource;
         private AudioSource _workerWalkSource;
+        private AudioSource _uiSoundSource;
         private bool _subscribedToWave;
 
 
         private void Awake()
         {
-            _oneShotSource = CreateAudioSource(loop: false, clip: null);
-            _workerWalkSource = CreateAudioSource(loop: true, clip: WorkerWalkClip);
+            _oneShotSource = CreateAudioSource(loop: false, clip: null, mixerGroup: sfxMixerGroup);
+            _workerWalkSource = CreateAudioSource(loop: true, clip: WorkerWalkClip, mixerGroup: sfxMixerGroup);
+            _uiSoundSource = CreateAudioSource(loop: false, clip: null, mixerGroup: UIMixerGroup);
+
         }
 
 
@@ -187,7 +195,7 @@ namespace ResortEmpire.Audio
 
         private void PlayButtonClick()
         {
-            PlayOneShot(ButtonClickClip, ButtonClickVolume);
+            PlayUISound(ButtonClickClip, ButtonClickVolume);
         }
 
 
@@ -197,6 +205,14 @@ namespace ResortEmpire.Audio
                 return;
 
             _oneShotSource.PlayOneShot(clip, volume);
+        }
+
+        private void PlayUISound(AudioClip clip, float volume)
+        {
+            if (_uiSoundSource == null || clip == null || volume <= 0f)
+                return;
+
+            _uiSoundSource.PlayOneShot(clip, volume);
         }
 
 
@@ -287,13 +303,14 @@ namespace ResortEmpire.Audio
         }
 
 
-        private AudioSource CreateAudioSource(bool loop, AudioClip clip)
+        private AudioSource CreateAudioSource(bool loop, AudioClip clip, AudioMixerGroup mixerGroup = null)
         {
             AudioSource source = gameObject.AddComponent<AudioSource>();
             source.playOnAwake = false;
             source.loop = loop;
             source.spatialBlend = 0f;
             source.clip = clip;
+            source.outputAudioMixerGroup = mixerGroup;
             return source;
         }
 
